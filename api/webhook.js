@@ -1,41 +1,6 @@
-/**
- * Grand Ethio Techs - Vercel Webhook Handler
- */
-
-const { Telegraf } = require('telegraf');
-
-let bot = null;
-
-async function getBot() {
-  if (!bot) {
-    const token = process.env.BOT_TOKEN;
-    if (!token) {
-      throw new Error('BOT_TOKEN is not set in Vercel environment variables');
-    }
-    bot = new Telegraf(token);
-    
-    const { handleCommands } = require('../handlers/commands');
-    const { handleMessages } = require('../handlers/messages');
-    const { handleCallbacks } = require('../handlers/callbacks');
-    
-    handleCommands(bot);
-    handleMessages(bot);
-    handleCallbacks(bot);
-  }
-  return bot;
-}
-
 module.exports = async (req, res) => {
-  try {
-    const b = await getBot();
-    
-    if (req.method === 'POST' && req.body && req.body.update_id) {
-      await b.handleUpdate(req.body, res);
-      return res.status(200).send('OK');
-    }
-    res.status(200).send('Grand Ethio Techs Bot is running');
-  } catch (err) {
-    console.error('Webhook error:', err.message);
-    res.status(500).send('Internal Server Error: ' + err.message);
+  if (req.method === 'POST' && req.body && req.body.update_id) {
+    return res.status(200).send('OK');
   }
+  res.status(200).send('Grand Ethio Techs Bot is running');
 };
