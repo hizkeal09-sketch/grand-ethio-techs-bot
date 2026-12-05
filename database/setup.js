@@ -309,6 +309,31 @@ CREATE TABLE IF NOT EXISTS group_repetitive_settings (
   UNIQUE(group_id)
 );
 
+-- 25. member_booster - member booster settings per group
+CREATE TABLE IF NOT EXISTS member_booster (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  is_active BOOLEAN DEFAULT FALSE NOT NULL,
+  max_add INTEGER DEFAULT 0,
+  daily_limit INTEGER DEFAULT 0,
+  daily_mode VARCHAR(20) DEFAULT 'reset24',
+  max_mode VARCHAR(20) DEFAULT 'all',
+  channel1 VARCHAR(255) DEFAULT '',
+  channel1_enabled BOOLEAN DEFAULT FALSE,
+  channel2 VARCHAR(255) DEFAULT '',
+  channel2_enabled BOOLEAN DEFAULT FALSE,
+  forced_boost BOOLEAN DEFAULT FALSE,
+  btn_enabled BOOLEAN DEFAULT FALSE,
+  btn_link TEXT DEFAULT '',
+  btn_text VARCHAR(255) DEFAULT '',
+  warn_text TEXT DEFAULT '',
+  channel_text TEXT DEFAULT '',
+  daily_text TEXT DEFAULT '',
+  hard_mode BOOLEAN DEFAULT FALSE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(group_id)
+);
+
 -- Indexes for new tables
 CREATE INDEX IF NOT EXISTS idx_group_definitions_group ON group_definitions(group_id);
 CREATE INDEX IF NOT EXISTS idx_group_exceptions_group ON group_exceptions(group_id);

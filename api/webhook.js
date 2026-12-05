@@ -45,6 +45,19 @@ async function setLock(gid, type, locked) {
   return r.rows[0];
 }
 
+async function getMemberBooster(gid) {
+  const r = await pool.query('SELECT * FROM member_booster WHERE group_id = $1', [gid]);
+  return r.rows[0] || null;
+}
+
+async function setMemberBooster(gid, active) {
+  const r = await pool.query(`INSERT INTO member_booster (group_id, is_active, created_at)
+    VALUES ($1,$2,CURRENT_TIMESTAMP)
+    ON CONFLICT (group_id) DO UPDATE SET is_active = $2, created_at = CURRENT_TIMESTAMP RETURNING *`,
+    [gid, active]);
+  return r.rows[0];
+}
+
 async function getSilentMode(gid) {
   const r = await pool.query('SELECT * FROM silent_mode WHERE group_id = $1', [gid]);
   return r.rows[0] || null;
@@ -525,8 +538,29 @@ bot.on('callback_query', async (ctx) => {
     const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
     if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
+    const mb = await getMemberBooster(g.id);
+    const status = mb && mb.is_active ? '✅ active (All)' : '❌ deactivate (All)';
+    const maxVal = mb && mb.max_add ? mb.max_add : 0;
+    const dailyVal = mb && mb.daily_limit ? mb.daily_limit : 0;
+    const ch1 = mb && mb.channel1 ? mb.channel1 : 'Not set';
+    const ch1Status = mb && mb.channel1_enabled ? '✅' : '❌';
+    const ch2 = mb && mb.channel2 ? mb.channel2 : 'Not set';
+    const ch2Status = mb && mb.channel2_enabled ? '✅' : '❌';
+    const boostStatus = mb && mb.forced_boost ? '✅' : '❌';
+    const btnStatus = mb && mb.btn_enabled ? '✅' : '❌';
+    const hardStatus = mb && mb.hard_mode ? '✅' : '❌';
+    const toggleBtn = mb && mb.is_active ? '❌ Deactivate MemberBooster' : '✅ Activate MemberBooster';
     const text = `〽️ Group MemberBooster status:
-❌ deactivate (All)
+${status}
+
+🔸 Current Settings:
+Force add value: ${maxVal}
+Daily limit: ${dailyVal}
+Channel 1: ${ch1Status} ${ch1}
+Channel 2: ${ch2Status} ${ch2}
+Forced boost: ${boostStatus}
+Inline button: ${btnStatus}
+Hard mode: ${hardStatus}
 
 🔸 What is MemberBooster?
 Using this feature, your group users need to add new members to the group or join a channel to send messages, in which case your group members and channel will grow.
@@ -599,6 +633,121 @@ test123  -  MemberBooster test command
     await ctx.editMessageText(text, {
       reply_markup: {
         inline_keyboard: [
+          [{ text: toggleBtn, callback_data: 'toggle_booster:' + g.telegram_id }],
+          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+        ]
+      }
+    });
+    return;
+  }
+
+  // Toggle MemberBooster on/off
+  if (data.startsWith('toggle_booster:')) {
+    const telegramId = parseInt(data.split(':')[1], 10);
+    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
+    if (r.rows.length === 0) { return; }
+    const g = r.rows[0];
+    const mb = await getMemberBooster(g.id);
+    const newStatus = !(mb && mb.is_active);
+    await setMemberBooster(g.id, newStatus);
+    await logActivity(g.id, userId, 'toggle_booster', 'MemberBooster ' + (newStatus ? 'activated' : 'deactivated') + ' in ' + g.title);
+    // Re-show booster screen
+    const mb2 = await getMemberBooster(g.id);
+    const status2 = mb2 && mb2.is_active ? '✅ active (All)' : '❌ deactivate (All)';
+    const maxVal2 = mb2 && mb2.max_add ? mb2.max_add : 0;
+    const dailyVal2 = mb2 && mb2.daily_limit ? mb2.daily_limit : 0;
+    const ch1b = mb2 && mb2.channel1 ? mb2.channel1 : 'Not set';
+    const ch1Status2 = mb2 && mb2.channel1_enabled ? '✅' : '❌';
+    const ch2b = mb2 && mb2.channel2 ? mb2.channel2 : 'Not set';
+    const ch2Status2 = mb2 && mb2.channel2_enabled ? '✅' : '❌';
+    const boostStatus2 = mb2 && mb2.forced_boost ? '✅' : '❌';
+    const btnStatus2 = mb2 && mb2.btn_enabled ? '✅' : '❌';
+    const hardStatus2 = mb2 && mb2.hard_mode ? '✅' : '❌';
+    const toggleBtn2 = mb2 && mb2.is_active ? '❌ Deactivate MemberBooster' : '✅ Activate MemberBooster';
+    const text2 = `〽️ Group MemberBooster status:
+${status2}
+
+🔸 Current Settings:
+Force add value: ${maxVal2}
+Daily limit: ${dailyVal2}
+Channel 1: ${ch1Status2} ${ch1b}
+Channel 2: ${ch2Status2} ${ch2b}
+Forced boost: ${boostStatus2}
+Inline button: ${btnStatus2}
+Hard mode: ${hardStatus2}
+
+🔸 What is MemberBooster?
+Using this feature, your group users need to add new members to the group or join a channel to send messages, in which case your group members and channel will grow.
+
+To activate this system, send the following command in the group:
+!open MemberBooster
+
+🔸 List of commands
+
+▫️ Set custom value for force add
+
+!max 5  -  Sets the value to 5
+!max 0  -  A value of 0 will disable force add
+!text The desired text  -  Changes the message displayed to the user, use !name instead of the username and !count instead of Number to add [variables: !name, !count, !added and !remain]
+!text.channel text  -  for custom force join text settings
+!text.daily text  -  set daily alert message
+!text 0  -  Do not display warning text
+!text 1  -  Display warning text
+!daily 1  -  The user's daily value was set to 1
+!daily.minute  -  Set daily limit period
+!daily.mode  -  Set the daily mode, whether the daily limit of users is reset at 24 or not
+!max.mode  -  In the case of forced add, do new members add or all members add
+
+▫️ Forced channel join
+
+Note  -  You must make the bot admin in your channel
+!channel 1  -  Enable force join channel
+!channel 0  -  Disable force join channel
+!channel @YourChannelID  -  Set channel address
+!channel2 1  -  Enable force join for second channel
+!channel2 0  -  Disable force join for second channel
+!channel2 @YourChannelID  -  Set second channel address
+
+▫️ Forced boost
+
+!forced_boost 1  -  Enable forced boost
+!forced_boost 0  -  Disable forced boost
+
+▫️ Bot panel
+
+Note  -  This button appears below all MemberBooster messages
+!btn 1  -  Enable Inline button
+!btn 0  -  Disable Inline button
+!btn [Button link]  -  Button link
+!btn_text [Button text]  -  Button text
+
+▫️ In response to the message
+
+!remain  -  Shows user information
+!free  -  Exempt the user from all robot restrictions
+!!free  -  Remove from Exemption
+!max  -  Custom force add setting
+!!max  -  Revert to default force add setting
+!daily  -  Custom daily settings
+!!daily  -  Return the user to the daily default
+!daily.reset  -  Reset the user's daily limit for the current day
+!channel  -  Set custom channel force join
+!!channel  -  Return user to the default channel subscription
+
+▫️ Other commands
+
+!memberbooster  -  Robot guide
+!top  -  Top 50 users list
+!top24  -  Top 50 users list in past 24 hours
+!reset.daily  -  Reset amount and daily expiration of users
+test123  -  MemberBooster test command
+!hard_mode 1  -  1=Active, 0=deactivate
+
+🌱`;
+    await ctx.editMessageText(text2, {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: toggleBtn2, callback_data: 'toggle_booster:' + g.telegram_id }],
           [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
         ]
       }
