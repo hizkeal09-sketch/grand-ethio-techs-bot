@@ -568,15 +568,13 @@ bot.on('callback_query', async (ctx) => {
     const telegramId = parseInt(parts[1], 10);
     const lockType = parts[2];
     const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    if (r.rows.length === 0) { return; }
     const g = r.rows[0];
     const existing = await getLock(g.id, lockType);
     const newStatus = !existing || !existing.is_locked;
     await setLock(g.id, lockType, newStatus);
     await logActivity(g.id, userId, 'toggle_lock', 'Toggled ' + lockType + ' to ' + newStatus + ' in ' + g.title);
-    const status = newStatus ? '✅' : '✖️';
-    await ctx.answerCbQuery((newStatus ? 'Enabled' : 'Disabled') + ' lock: ' + lockType);
-    // Re-show locks menu
+    // Re-show locks menu with updated status
     const locks = await getAllLocks(g.id);
     const lockMap2 = {};
     locks.forEach(l => { lockMap2[l.lock_type] = l.is_locked; });
