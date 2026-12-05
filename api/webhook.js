@@ -504,6 +504,7 @@ bot.on('callback_query', async (ctx) => {
     await ctx.editMessageText(text, {
       reply_markup: {
         inline_keyboard: [
+          [{ text: '〽️ Member Booster', callback_data: 'menu_booster:' + g.telegram_id }],
           [{ text: '🔒 Locks', callback_data: 'menu_locks:' + g.telegram_id }],
           [{ text: '✂️ Filters', callback_data: 'menu_filters:' + g.telegram_id }],
           [{ text: '⚡ Silence mode', callback_data: 'menu_silence:' + g.telegram_id }],
@@ -519,6 +520,92 @@ bot.on('callback_query', async (ctx) => {
   }
 
   // Group-specific menu handlers
+  if (data.startsWith('menu_booster:')) {
+    const telegramId = parseInt(data.split(':')[1], 10);
+    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
+    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
+    const g = r.rows[0];
+    const text = `〽️ Group MemberBooster status:
+❌ deactivate (All)
+
+🔸 What is MemberBooster?
+Using this feature, your group users need to add new members to the group or join a channel to send messages, in which case your group members and channel will grow.
+
+To activate this system, send the following command in the group:
+!open MemberBooster
+
+🔸 List of commands
+
+▫️ Set custom value for force add
+
+!max 5  -  Sets the value to 5
+!max 0  -  A value of 0 will disable force add
+!text The desired text  -  Changes the message displayed to the user, use !name instead of the username and !count instead of Number to add [variables: !name, !count, !added and !remain]
+!text.channel text  -  for custom force join text settings
+!text.daily text  -  set daily alert message
+!text 0  -  Do not display warning text
+!text 1  -  Display warning text
+!daily 1  -  The user's daily value was set to 1
+!daily.minute  -  Set daily limit period
+!daily.mode  -  Set the daily mode, whether the daily limit of users is reset at 24 or not
+!max.mode  -  In the case of forced add, do new members add or all members add
+
+▫️ Forced channel join
+
+Note  -  You must make the bot admin in your channel
+!channel 1  -  Enable force join channel
+!channel 0  -  Disable force join channel
+!channel @YourChannelID  -  Set channel address
+!channel2 1  -  Enable force join for second channel
+!channel2 0  -  Disable force join for second channel
+!channel2 @YourChannelID  -  Set second channel address
+
+▫️ Forced boost
+
+!forced_boost 1  -  Enable forced boost
+!forced_boost 0  -  Disable forced boost
+
+▫️ Bot panel
+
+Note  -  This button appears below all MemberBooster messages
+!btn 1  -  Enable Inline button
+!btn 0  -  Disable Inline button
+!btn [Button link]  -  Button link
+!btn_text [Button text]  -  Button text
+
+▫️ In response to the message
+
+!remain  -  Shows user information
+!free  -  Exempt the user from all robot restrictions
+!!free  -  Remove from Exemption
+!max  -  Custom force add setting
+!!max  -  Revert to default force add setting
+!daily  -  Custom daily settings
+!!daily  -  Return the user to the daily default
+!daily.reset  -  Reset the user's daily limit for the current day
+!channel  -  Set custom channel force join
+!!channel  -  Return user to the default channel subscription
+
+▫️ Other commands
+
+!memberbooster  -  Robot guide
+!top  -  Top 50 users list
+!top24  -  Top 50 users list in past 24 hours
+!reset.daily  -  Reset amount and daily expiration of users
+test123  -  MemberBooster test command
+!hard_mode 1  -  1=Active, 0=deactivate
+
+🌱`;
+    await ctx.editMessageText(text, {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+        ]
+      }
+    });
+    return;
+  }
+
   if (data.startsWith('menu_locks:')) {
     const telegramId = parseInt(data.split(':')[1], 10);
     const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
