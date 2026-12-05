@@ -466,9 +466,8 @@ bot.on('callback_query', async (ctx) => {
 
   console.log('CALLBACK_QUERY:', data, 'from user:', userId);
 
-  try {
-    await ctx.answerCbQuery();
-  } catch (e) { console.log('answerCbQuery error:', e.message); }
+  // Answer callback immediately to stop loading spinner
+  try { await ctx.answerCbQuery(); } catch (e) {}
 
   try {
     // Main menu - show group selection first
