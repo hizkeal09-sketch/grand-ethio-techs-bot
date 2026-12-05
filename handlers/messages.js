@@ -225,6 +225,177 @@ function handleMessages(bot) {
         return;
       }
 
+      // Lock enforcement
+      const locks = await db.getAllLocks(group.id);
+      const lockMap = {};
+      locks.forEach(l => { lockMap[l.lock_type] = l.is_locked; });
+
+      const silentMode = await db.getSilentMode(group.id);
+      if (silentMode && silentMode.is_active) {
+        try {
+          await ctx.deleteMessage();
+        } catch (e) {}
+        return;
+      }
+
+      // Content type locks
+      if (ctx.message.voice && lockMap.voice) {
+        await ctx.deleteMessage();
+        await logActivity(group.id, ctx.from.id, 'lock_voice', 'Deleted voice message');
+        return;
+      }
+      if (ctx.message.audio && lockMap.audio) {
+        await ctx.deleteMessage();
+        await logActivity(group.id, ctx.from.id, 'lock_audio', 'Deleted audio message');
+        return;
+      }
+      if (ctx.message.photo && lockMap.image) {
+        await ctx.deleteMessage();
+        await logActivity(group.id, ctx.from.id, 'lock_image', 'Deleted image message');
+        return;
+      }
+      if (ctx.message.video && lockMap.film) {
+        await ctx.deleteMessage();
+        await logActivity(group.id, ctx.from.id, 'lock_film', 'Deleted video message');
+        return;
+      }
+      if (ctx.message.document && lockMap.file) {
+        await ctx.deleteMessage();
+        await logActivity(group.id, ctx.from.id, 'lock_file', 'Deleted file message');
+        return;
+      }
+      if (ctx.message.contact && lockMap.contact) {
+        await ctx.deleteMessage();
+        await logActivity(group.id, ctx.from.id, 'lock_contact', 'Deleted contact message');
+        return;
+      }
+      if (ctx.message.game && lockMap.game) {
+        await ctx.deleteMessage();
+        await logActivity(group.id, ctx.from.id, 'lock_game', 'Deleted game message');
+        return;
+      }
+      if (ctx.message.location && lockMap.location) {
+        await ctx.deleteMessage();
+        await logActivity(group.id, ctx.from.id, 'lock_location', 'Deleted location message');
+        return;
+      }
+      if (ctx.message.sticker && lockMap.sticker) {
+        await ctx.deleteMessage();
+        await logActivity(group.id, ctx.from.id, 'lock_sticker', 'Deleted sticker message');
+        return;
+      }
+      if (ctx.message.animation && lockMap.gif) {
+        await ctx.deleteMessage();
+        await logActivity(group.id, ctx.from.id, 'lock_gif', 'Deleted GIF message');
+        return;
+      }
+      if (ctx.message.forward_from && lockMap.forward) {
+        await ctx.deleteMessage();
+        await logActivity(group.id, ctx.from.id, 'lock_forward', 'Deleted forwarded message');
+        return;
+      }
+      if (ctx.message.text && lockMap.link) {
+        const hasLink = /(https?:\/\/|t\.me\/|telegram\.me\/)/i.test(ctx.message.text);
+        if (hasLink) {
+          await ctx.deleteMessage();
+          await logActivity(group.id, ctx.from.id, 'lock_link', 'Deleted message with link');
+          return;
+        }
+      }
+      if (ctx.message.text && lockMap.site) {
+        const hasSite = /\.(com|org|net|io|me|xyz|site|online|web)/i.test(ctx.message.text);
+        if (hasSite) {
+          await ctx.deleteMessage();
+          await logActivity(group.id, ctx.from.id, 'lock_site', 'Deleted message with site domain');
+          return;
+        }
+      }
+      if (ctx.message.text && lockMap.at) {
+        const hasAt = /@\w+/i.test(ctx.message.text);
+        if (hasAt) {
+          await ctx.deleteMessage();
+          await logActivity(group.id, ctx.from.id, 'lock_at', 'Deleted message with @mention');
+          return;
+        }
+      }
+      if (ctx.message.text && lockMap.bot_command) {
+        if (ctx.message.entities && ctx.message.entities.some(e => e.type === 'bot_command')) {
+          await ctx.deleteMessage();
+          await logActivity(group.id, ctx.from.id, 'lock_bot_command', 'Deleted bot command message');
+          return;
+        }
+      }
+      if (ctx.message.poll && lockMap.poll) {
+        await ctx.deleteMessage();
+        await logActivity(group.id, ctx.from.id, 'lock_poll', 'Deleted poll message');
+        return;
+      }
+      if (ctx.message.reply_markup && ctx.message.reply_markup.inline_keyboard && lockMap.inline_button) {
+        await ctx.deleteMessage();
+        await logActivity(group.id, ctx.from.id, 'lock_inline_button', 'Deleted message with inline button');
+        return;
+      }
+
+      // Text control limits
+      const textControl = await db.getTextControl(group.id);
+      if (textControl && ctx.message.text) {
+        const text = ctx.message.text;
+        if (textControl.max_text_length > 0 && text.length > textControl.max_text_length) {
+          await ctx.deleteMessage();
+          await logActivity(group.id, ctx.from.id, 'lock_max_text', 'Deleted message exceeding max text length');
+          return;
+        }
+        if (textControl.min_text_length > 0 && text.length < textControl.min_text_length) {
+          await ctx.deleteMessage();
+          await logActivity(group.id, ctx.from.id, 'lock_min_text', 'Deleted message below min text length');
+          return;
+        }
+        const wordCount = text.split(/\s+/).filter(w => w.length > 0).length;
+        if (textControl.max_word_count > 0 && wordCount > textControl.max_word_count) {
+          await ctx.deleteMessage();
+          await logActivity(group.id, ctx.from.id, 'lock_max_words', 'Deleted message exceeding max word count');
+          return;
+        }
+        if (textControl.min_word_count > 0 && wordCount < textControl.min_word_count) {
+          await ctx.deleteMessage();
+          await logActivity(group.id, ctx.from.id, 'lock_min_words', 'Deleted message below min word count');
+          return;
+        }
+        const emojiCount = (text.match(/\p{Emoji}/gu) || []).length;
+        if (textControl.max_emoji_count > 0 && emojiCount > textControl.max_emoji_count) {
+          await ctx.deleteMessage();
+          await logActivity(group.id, ctx.from.id, 'lock_max_emoji', 'Deleted message exceeding max emoji count');
+          return;
+        }
+      }
+
+      // Filter check
+      if (ctx.message.text) {
+        const filters = await db.getFilters(group.id);
+        for (const f of filters) {
+          if (ctx.message.text.toLowerCase().includes(f.filter_value.toLowerCase())) {
+            try {
+              await ctx.deleteMessage();
+            } catch (e) {}
+            await logActivity(group.id, ctx.from.id, 'lock_filter', `Deleted message containing filtered word: ${f.filter_value}`);
+            return;
+          }
+        }
+      }
+
+      // Smart answer check
+      if (ctx.message.text) {
+        const answers = await db.getSmartAnswers(group.id);
+        for (const a of answers) {
+          if (ctx.message.text.toLowerCase().includes(a.trigger_text.toLowerCase())) {
+            try {
+              await ctx.reply(a.response_text);
+            } catch (e) {}
+            break;
+          }
+        }
+      }
+
       // Prohibited word filtering
       if (settings && settings.link_restrictions) {
         const prohibitedWord = await db.checkProhibitedWords(group.id, ctx.message.text || '');

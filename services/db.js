@@ -755,6 +755,193 @@ async function updateCompetitionAdditions(competitionId, userTelegramId, additio
   return result.rows[0] || null;
 }
 
+// ============================================================================
+// LOCKS
+// ============================================================================
+
+async function getLock(groupId, lockType) {
+  const result = await pool.query(
+    'SELECT * FROM group_locks WHERE group_id = $1 AND lock_type = $2',
+    [groupId, lockType]
+  );
+  return result.rows[0] || null;
+}
+
+async function setLock(groupId, lockType, isLocked) {
+  const result = await pool.query(`
+    INSERT INTO group_locks (group_id, lock_type, is_locked, created_at)
+    VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
+    ON CONFLICT (group_id, lock_type)
+    DO UPDATE SET is_locked = $3, created_at = CURRENT_TIMESTAMP
+    RETURNING *
+  `, [groupId, lockType, isLocked]);
+  return result.rows[0];
+}
+
+async function getAllLocks(groupId) {
+  const result = await pool.query(
+    'SELECT * FROM group_locks WHERE group_id = $1 ORDER BY lock_type',
+    [groupId]
+  );
+  return result.rows;
+}
+
+// ============================================================================
+// SILENT MODE
+// ============================================================================
+
+async function getSilentMode(groupId) {
+  const result = await pool.query(
+    'SELECT * FROM silent_mode WHERE group_id = $1',
+    [groupId]
+  );
+  return result.rows[0] || null;
+}
+
+async function setSilentMode(groupId, isActive) {
+  const result = await pool.query(`
+    INSERT INTO silent_mode (group_id, is_active, created_at)
+    VALUES ($1, $2, CURRENT_TIMESTAMP)
+    ON CONFLICT (group_id)
+    DO UPDATE SET is_active = $2, created_at = CURRENT_TIMESTAMP
+    RETURNING *
+  `, [groupId, isActive]);
+  return result.rows[0];
+}
+
+// ============================================================================
+// AUTO SILENT
+// ============================================================================
+
+async function getAutoSilent(groupId) {
+  const result = await pool.query(
+    'SELECT * FROM auto_silent WHERE group_id = $1',
+    [groupId]
+  );
+  return result.rows[0] || null;
+}
+
+async function setAutoSilent(groupId, isEnabled, timeZone) {
+  const result = await pool.query(`
+    INSERT INTO auto_silent (group_id, is_enabled, time_zone, created_at)
+    VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
+    ON CONFLICT (group_id)
+    DO UPDATE SET is_enabled = $2, time_zone = $3, created_at = CURRENT_TIMESTAMP
+    RETURNING *
+  `, [groupId, isEnabled, timeZone || '+3.30']);
+  return result.rows[0];
+}
+
+// ============================================================================
+// TEXT CONTROL
+// ============================================================================
+
+async function getTextControl(groupId) {
+  const result = await pool.query(
+    'SELECT * FROM text_control WHERE group_id = $1',
+    [groupId]
+  );
+  return result.rows[0] || null;
+}
+
+async function setTextControl(groupId, maxTextLength, minTextLength, maxWordCount, minWordCount, maxEmojiCount) {
+  const result = await pool.query(`
+    INSERT INTO text_control (group_id, max_text_length, min_text_length, max_word_count, min_word_count, max_emoji_count, created_at)
+    VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
+    ON CONFLICT (group_id)
+    DO UPDATE SET
+      max_text_length = $2,
+      min_text_length = $3,
+      max_word_count = $4,
+      min_word_count = $5,
+      max_emoji_count = $6,
+      created_at = CURRENT_TIMESTAMP
+    RETURNING *
+  `, [groupId, maxTextLength, minTextLength, maxWordCount, minWordCount, maxEmojiCount]);
+  return result.rows[0];
+}
+
+// ============================================================================
+// FILTERS
+// ============================================================================
+
+async function addFilter(groupId, filterType, filterValue) {
+  const result = await pool.query(`
+    INSERT INTO filters (group_id, filter_type, filter_value, created_at)
+    VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
+    RETURNING *
+  `, [groupId, filterType, filterValue]);
+  return result.rows[0];
+}
+
+async function removeFilter(groupId, filterValue) {
+  const result = await pool.query(
+    'DELETE FROM filters WHERE group_id = $1 AND filter_value = $2 RETURNING *',
+    [groupId, filterValue]
+  );
+  return result.rows[0] || null;
+}
+
+async function getFilters(groupId) {
+  const result = await pool.query(
+    'SELECT * FROM filters WHERE group_id = $1 AND is_active = TRUE ORDER BY filter_type, filter_value',
+    [groupId]
+  );
+  return result.rows;
+}
+
+// ============================================================================
+// SMART ANSWERS
+// ============================================================================
+
+async function addSmartAnswer(groupId, triggerText, responseText) {
+  const result = await pool.query(`
+    INSERT INTO smart_answers (group_id, trigger_text, response_text, created_at)
+    VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
+    RETURNING *
+  `, [groupId, triggerText, responseText]);
+  return result.rows[0];
+}
+
+async function removeSmartAnswer(groupId, triggerText) {
+  const result = await pool.query(
+    'DELETE FROM smart_answers WHERE group_id = $1 AND trigger_text = $2 RETURNING *',
+    [groupId, triggerText]
+  );
+  return result.rows[0] || null;
+}
+
+async function getSmartAnswers(groupId) {
+  const result = await pool.query(
+    'SELECT * FROM smart_answers WHERE group_id = $1 ORDER BY trigger_text',
+    [groupId]
+  );
+  return result.rows;
+}
+
+// ============================================================================
+// AUTO PIN
+// ============================================================================
+
+async function getAutoPin(groupId) {
+  const result = await pool.query(
+    'SELECT * FROM auto_pin WHERE group_id = $1',
+    [groupId]
+  );
+  return result.rows[0] || null;
+}
+
+async function setAutoPin(groupId, messageId) {
+  const result = await pool.query(`
+    INSERT INTO auto_pin (group_id, message_id, created_at)
+    VALUES ($1, $2, CURRENT_TIMESTAMP)
+    ON CONFLICT (group_id)
+    DO UPDATE SET message_id = $2, created_at = CURRENT_TIMESTAMP
+    RETURNING *
+  `, [groupId, messageId]);
+  return result.rows[0];
+}
+
 module.exports = {
   upsertUser,
   getUserByTelegramId,
@@ -816,5 +1003,29 @@ module.exports = {
   endCompetition,
   getCompetitionLeaderboard,
   joinCompetition,
-  updateCompetitionAdditions
+  updateCompetitionAdditions,
+  // Locks
+  getLock,
+  setLock,
+  getAllLocks,
+  // Silent mode
+  getSilentMode,
+  setSilentMode,
+  // Auto silent
+  getAutoSilent,
+  setAutoSilent,
+  // Text control
+  getTextControl,
+  setTextControl,
+  // Filters
+  addFilter,
+  removeFilter,
+  getFilters,
+  // Smart answers
+  addSmartAnswer,
+  removeSmartAnswer,
+  getSmartAnswers,
+  // Auto pin
+  getAutoPin,
+  setAutoPin
 };

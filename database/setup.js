@@ -174,6 +174,76 @@ CREATE TABLE IF NOT EXISTS competition_participants (
   UNIQUE(competition_id, user_telegram_id)
 );
 
+-- 15. group_locks table - toggle locks for content types
+CREATE TABLE IF NOT EXISTS group_locks (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  lock_type VARCHAR(50) NOT NULL,
+  is_locked BOOLEAN DEFAULT FALSE NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(group_id, lock_type)
+);
+
+-- 16. silent_mode table - group mute mode
+CREATE TABLE IF NOT EXISTS silent_mode (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  is_active BOOLEAN DEFAULT FALSE NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(group_id)
+);
+
+-- 17. auto_silent table - automatic silent mode schedule
+CREATE TABLE IF NOT EXISTS auto_silent (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  is_enabled BOOLEAN DEFAULT FALSE NOT NULL,
+  time_zone VARCHAR(10) DEFAULT '+3.30',
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(group_id)
+);
+
+-- 18. text_control table - text length and word count limits
+CREATE TABLE IF NOT EXISTS text_control (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  max_text_length INTEGER DEFAULT 0,
+  min_text_length INTEGER DEFAULT 0,
+  max_word_count INTEGER DEFAULT 0,
+  min_word_count INTEGER DEFAULT 0,
+  max_emoji_count INTEGER DEFAULT 0,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(group_id)
+);
+
+-- 19. filters table - custom word filters
+CREATE TABLE IF NOT EXISTS filters (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  filter_type VARCHAR(50) NOT NULL,
+  filter_value TEXT NOT NULL,
+  is_active BOOLEAN DEFAULT TRUE NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 20. smart_answers table - trigger-response pairs
+CREATE TABLE IF NOT EXISTS smart_answers (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  trigger_text TEXT NOT NULL,
+  response_text TEXT NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 21. auto_pin table - auto-pinned message
+CREATE TABLE IF NOT EXISTS auto_pin (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  message_id INTEGER NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(group_id)
+);
+
 -- Indexes for performance
 CREATE INDEX IF NOT EXISTS idx_member_additions_group ON member_additions(group_id);
 CREATE INDEX IF NOT EXISTS idx_member_additions_inviter ON member_additions(inviter_telegram_id);
@@ -182,6 +252,9 @@ CREATE INDEX IF NOT EXISTS idx_warnings_group_user ON warnings(group_id, user_te
 CREATE INDEX IF NOT EXISTS idx_prohibited_words_group ON prohibited_words(group_id);
 CREATE INDEX IF NOT EXISTS idx_competitions_group ON competitions(group_id);
 CREATE INDEX IF NOT EXISTS idx_competition_participants_comp ON competition_participants(competition_id);
+CREATE INDEX IF NOT EXISTS idx_group_locks_group ON group_locks(group_id);
+CREATE INDEX IF NOT EXISTS idx_filters_group ON filters(group_id);
+CREATE INDEX IF NOT EXISTS idx_smart_answers_group ON smart_answers(group_id);
 `;
 
 console.log('All tables created successfully.');

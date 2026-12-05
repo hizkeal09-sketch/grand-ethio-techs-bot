@@ -4,6 +4,7 @@
  */
 
 const db = require('../services/db');
+const { pool } = require('../database/connection');
 const { t, getUserLang, isAdmin, isSuperAdmin, formatUserName, formatMention, logActivity, getRemainingAdditions, isVerificationComplete } = require('../utils/helpers');
 const config = require('../config/config');
 
@@ -878,6 +879,297 @@ function handleCommands(bot) {
     }
     await ctx.reply(text);
     await logActivity(competition.group_id, ctx.from.id, 'end_competition', `Ended competition ${competitionId}`);
+  });
+
+  // -------------------------------------------------------------------------
+  // /locks - Display all locks for the group
+  // -------------------------------------------------------------------------
+  bot.command('locks', async (ctx) => {
+    await db.upsertUser(ctx.from);
+    if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
+    const admin = await isAdmin(ctx.from.id, ctx.chat.id, bot);
+    if (!admin && !isSuperAdmin(ctx.from.id)) {
+      await ctx.reply(ctx.t('admin_only', {}, ctx.from.id));
+      return;
+    }
+    await db.ensureGroup(ctx.chat);
+    const group = await db.getGroupByTelegramId(ctx.chat.id);
+    const locks = await db.getAllLocks(group.id);
+    const silent = await db.getSilentMode(group.id);
+    const textControl = await db.getTextControl(group.id);
+    const filters = await db.getFilters(group.id);
+    const smartAnswers = await db.getSmartAnswers(group.id);
+
+    let text = '🔒 Group Locks & Settings\n\n';
+
+    if (locks.length === 0) {
+      text += 'No locks configured. Use /lock <type> to toggle.\n\n';
+    } else {
+      text += 'Locks:\n';
+      locks.forEach(l => {
+        const status = l.is_locked ? '✅' : '✖️';
+        text += `${status} lock ${l.lock_type}\n`;
+      });
+      text += '\n';
+    }
+
+    text += `🔇 Silent Mode: ${silent && silent.is_active ? '🔔 Active' : '🥳 Not active'}\n`;
+
+    if (textControl) {
+      text += `\n📝 Text Control:\n`;
+      text += `  Max text length: ${textControl.max_text_length || 0} (0 = disabled)\n`;
+      text += `  Min text length: ${textControl.min_text_length || 0} (0 = disabled)\n`;
+      text += `  Max word count: ${textControl.max_word_count || 0} (0 = disabled)\n`;
+      text += `  Min word count: ${textControl.min_word_count || 0} (0 = disabled)\n`;
+      text += `  Max emoji count: ${textControl.max_emoji_count || 0} (0 = disabled)\n`;
+    }
+
+    text += `\n🙊 Filters: ${filters.length}\n`;
+    text += `🤖 Smart Answers: ${smartAnswers.length}\n`;
+
+    text += `\nUse /lock <type> to toggle a lock.\n`;
+    text += `Use /silent to toggle silent mode.\n`;
+    text += `Use /textcontrol to set text limits.\n`;
+    text += `Use /filter add <word> to add a filter.\n`;
+    text += `Use /smartanswer add <trigger> <response> to add smart answer.`;
+
+    await ctx.reply(text);
+  });
+
+  // -------------------------------------------------------------------------
+  // /lock - Toggle a specific lock
+  // -------------------------------------------------------------------------
+  bot.command('lock', async (ctx) => {
+    await db.upsertUser(ctx.from);
+    if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
+    const admin = await isAdmin(ctx.from.id, ctx.chat.id, bot);
+    if (!admin && !isSuperAdmin(ctx.from.id)) {
+      await ctx.reply(ctx.t('admin_only', {}, ctx.from.id));
+      return;
+    }
+    const args = ctx.message.text.trim().split(/\s+/).slice(1);
+    const lockType = args[0];
+    if (!lockType) {
+      await ctx.reply('Usage: /lock <type>\nExample: /lock link\nAvailable: voice, audio, image, film, file, contact, game, location, sticker, gif, forward, link, site, at, welcome, user_left, join_message, add_user, bot, delete_welcome, warn, apk, poll, inline_button, bot_command, rtl, ltr, smart_protector, captcha, chat, welcome_date, hashtag, bot_sound, member_booster, emoji, emoji_counter, pre_filtered, pin_channel, new_line, flood, spoiler, nsfw, suspicious_ads, mute_warning, message_history, edit_message, booster_mute_warning, mute_unadded, story, admin, at_admin');
+      return;
+    }
+    await db.ensureGroup(ctx.chat);
+    const group = await db.getGroupByTelegramId(ctx.chat.id);
+    const existing = await db.getLock(group.id, lockType);
+    const newStatus = !existing || !existing.is_locked;
+    await db.setLock(group.id, lockType, newStatus);
+    const statusText = newStatus ? '✅ Locked' : '✖️ Unlocked';
+    await ctx.reply(`${statusText} lock: ${lockType}`);
+    await logActivity(group.id, ctx.from.id, 'toggle_lock', `Toggled lock ${lockType} to ${newStatus}`);
+  });
+
+  // -------------------------------------------------------------------------
+  // /silent - Toggle silent mode
+  // -------------------------------------------------------------------------
+  bot.command('silent', async (ctx) => {
+    await db.upsertUser(ctx.from);
+    if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
+    const admin = await isAdmin(ctx.from.id, ctx.chat.id, bot);
+    if (!admin && !isSuperAdmin(ctx.from.id)) {
+      await ctx.reply(ctx.t('admin_only', {}, ctx.from.id));
+      return;
+    }
+    await db.ensureGroup(ctx.chat);
+    const group = await db.getGroupByTelegramId(ctx.chat.id);
+    const existing = await db.getSilentMode(group.id);
+    const newStatus = !existing || !existing.is_active;
+    await db.setSilentMode(group.id, newStatus);
+    await ctx.reply(newStatus ? '🔇 Silent mode activated' : '🔊 Silent mode deactivated');
+    await logActivity(group.id, ctx.from.id, 'toggle_silent', `Silent mode ${newStatus ? 'activated' : 'deactivated'}`);
+  });
+
+  // -------------------------------------------------------------------------
+  // /textcontrol - Set text control limits
+  // -------------------------------------------------------------------------
+  bot.command('textcontrol', async (ctx) => {
+    await db.upsertUser(ctx.from);
+    if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
+    const admin = await isAdmin(ctx.from.id, ctx.chat.id, bot);
+    if (!admin && !isSuperAdmin(ctx.from.id)) {
+      await ctx.reply(ctx.t('admin_only', {}, ctx.from.id));
+      return;
+    }
+    const args = ctx.message.text.trim().split(/\s+/).slice(1);
+    const maxText = parseInt(args[0], 10) || 0;
+    const minText = parseInt(args[1], 10) || 0;
+    const maxWords = parseInt(args[2], 10) || 0;
+    const minWords = parseInt(args[3], 10) || 0;
+    const maxEmoji = parseInt(args[4], 10) || 0;
+    await db.ensureGroup(ctx.chat);
+    const group = await db.getGroupByTelegramId(ctx.chat.id);
+    await db.setTextControl(group.id, maxText, minText, maxWords, minWords, maxEmoji);
+    await ctx.reply(
+      `📝 Text Control updated:\n` +
+      `  Max text length: ${maxText || 0} (0 = disabled)\n` +
+      `  Min text length: ${minText || 0} (0 = disabled)\n` +
+      `  Max word count: ${maxWords || 0} (0 = disabled)\n` +
+      `  Min word count: ${minWords || 0} (0 = disabled)\n` +
+      `  Max emoji count: ${maxEmoji || 0} (0 = disabled)`
+    );
+    await logActivity(group.id, ctx.from.id, 'set_textcontrol', `Set text control limits`);
+  });
+
+  // -------------------------------------------------------------------------
+  // /filter - Manage word filters
+  // -------------------------------------------------------------------------
+  bot.command('filter', async (ctx) => {
+    await db.upsertUser(ctx.from);
+    if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
+    const admin = await isAdmin(ctx.from.id, ctx.chat.id, bot);
+    if (!admin && !isSuperAdmin(ctx.from.id)) {
+      await ctx.reply(ctx.t('admin_only', {}, ctx.from.id));
+      return;
+    }
+    const args = ctx.message.text.trim().split(/\s+/).slice(1);
+    const action = args[0];
+    const word = args[1];
+    await db.ensureGroup(ctx.chat);
+    const group = await db.getGroupByTelegramId(ctx.chat.id);
+
+    if (action === 'add' && word) {
+      await db.addFilter(group.id, 'word', word);
+      await ctx.reply(`✅ Filter added: ${word}`);
+      await logActivity(group.id, ctx.from.id, 'add_filter', `Added filter: ${word}`);
+    } else if (action === 'remove' && word) {
+      await db.removeFilter(group.id, word);
+      await ctx.reply(`✖️ Filter removed: ${word}`);
+      await logActivity(group.id, ctx.from.id, 'remove_filter', `Removed filter: ${word}`);
+    } else if (action === 'list') {
+      const filters = await db.getFilters(group.id);
+      if (filters.length === 0) {
+        await ctx.reply('No filters configured.');
+      } else {
+        let text = '🙊 Filters:\n\n';
+        filters.forEach((f, i) => {
+          text += `${i + 1}. ${f.filter_value}\n`;
+        });
+        await ctx.reply(text);
+      }
+    } else {
+      await ctx.reply('Usage: /filter add <word> | /filter remove <word> | /filter list');
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // /smartanswer - Manage smart answers
+  // -------------------------------------------------------------------------
+  bot.command('smartanswer', async (ctx) => {
+    await db.upsertUser(ctx.from);
+    if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
+    const admin = await isAdmin(ctx.from.id, ctx.chat.id, bot);
+    if (!admin && !isSuperAdmin(ctx.from.id)) {
+      await ctx.reply(ctx.t('admin_only', {}, ctx.from.id));
+      return;
+    }
+    const args = ctx.message.text.trim().split(/\s+/).slice(1);
+    const action = args[0];
+    await db.ensureGroup(ctx.chat);
+    const group = await db.getGroupByTelegramId(ctx.chat.id);
+
+    if (action === 'add') {
+      const trigger = args[1];
+      const response = args.slice(2).join(' ');
+      if (!trigger || !response) {
+        await ctx.reply('Usage: /smartanswer add <trigger> <response>');
+        return;
+      }
+      await db.addSmartAnswer(group.id, trigger, response);
+      await ctx.reply(`✅ Smart answer added: "${trigger}" → "${response}"`);
+      await logActivity(group.id, ctx.from.id, 'add_smartanswer', `Added smart answer: ${trigger}`);
+    } else if (action === 'remove') {
+      const trigger = args[1];
+      if (!trigger) {
+        await ctx.reply('Usage: /smartanswer remove <trigger>');
+        return;
+      }
+      await db.removeSmartAnswer(group.id, trigger);
+      await ctx.reply(`✖️ Smart answer removed: ${trigger}`);
+      await logActivity(group.id, ctx.from.id, 'remove_smartanswer', `Removed smart answer: ${trigger}`);
+    } else if (action === 'list') {
+      const answers = await db.getSmartAnswers(group.id);
+      if (answers.length === 0) {
+        await ctx.reply('No smart answers configured.');
+      } else {
+        let text = '🤖 Smart Answers:\n\n';
+        answers.forEach((a, i) => {
+          text += `${i + 1}. "${a.trigger_text}" → "${a.response_text}"\n`;
+        });
+        await ctx.reply(text);
+      }
+    } else {
+      await ctx.reply('Usage: /smartanswer add <trigger> <response> | /smartanswer remove <trigger> | /smartanswer list');
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // /autopin - Toggle auto-pin
+  // -------------------------------------------------------------------------
+  bot.command('autopin', async (ctx) => {
+    await db.upsertUser(ctx.from);
+    if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
+    const admin = await isAdmin(ctx.from.id, ctx.chat.id, bot);
+    if (!admin && !isSuperAdmin(ctx.from.id)) {
+      await ctx.reply(ctx.t('admin_only', {}, ctx.from.id));
+      return;
+    }
+    await db.ensureGroup(ctx.chat);
+    const group = await db.getGroupByTelegramId(ctx.chat.id);
+    const existing = await db.getAutoPin(group.id);
+    if (existing) {
+      await pool.query('DELETE FROM auto_pin WHERE group_id = $1', [group.id]);
+      await ctx.reply('✖️ Auto-pin disabled');
+      await logActivity(group.id, ctx.from.id, 'disable_autopin', 'Disabled auto-pin');
+    } else {
+      // Pin the current reply target or last message
+      const replyTo = ctx.message.reply_to_message;
+      if (!replyTo) {
+        await ctx.reply('Reply to a message to auto-pin it, or use /settings to configure.');
+        return;
+      }
+      try {
+        await ctx.telegram.pinChatMessage(group.telegram_id, replyTo.message_id);
+        await db.setAutoPin(group.id, replyTo.message_id);
+        await ctx.reply('✅ Auto-pin enabled and message pinned');
+        await logActivity(group.id, ctx.from.id, 'enable_autopin', `Enabled auto-pin for message ${replyTo.message_id}`);
+      } catch (e) {
+        await ctx.reply('Failed to pin message. Make sure I have pin permissions.');
+      }
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // /autosilent - Configure auto silent mode
+  // -------------------------------------------------------------------------
+  bot.command('autosilent', async (ctx) => {
+    await db.upsertUser(ctx.from);
+    if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
+    const admin = await isAdmin(ctx.from.id, ctx.chat.id, bot);
+    if (!admin && !isSuperAdmin(ctx.from.id)) {
+      await ctx.reply(ctx.t('admin_only', {}, ctx.from.id));
+      return;
+    }
+    const args = ctx.message.text.trim().split(/\s+/).slice(1);
+    const action = args[0];
+    const timeZone = args[1] || '+3.30';
+    await db.ensureGroup(ctx.chat);
+    const group = await db.getGroupByTelegramId(ctx.chat.id);
+
+    if (action === 'enable') {
+      await db.setAutoSilent(group.id, true, timeZone);
+      await ctx.reply(`⚡️ Auto silent mode enabled (timezone: ${timeZone})`);
+      await logActivity(group.id, ctx.from.id, 'enable_autosilent', `Enabled auto silent: ${timeZone}`);
+    } else if (action === 'disable') {
+      await db.setAutoSilent(group.id, false, timeZone);
+      await ctx.reply('⚡️ Auto silent mode disabled');
+      await logActivity(group.id, ctx.from.id, 'disable_autosilent', 'Disabled auto silent');
+    } else {
+      await ctx.reply('Usage: /autosilent enable <timezone> | /autosilent disable\nExample: /autosilent enable +3.30');
+    }
   });
 }
 
