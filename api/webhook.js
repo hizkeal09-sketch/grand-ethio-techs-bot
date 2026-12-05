@@ -444,26 +444,14 @@ bot.command('start', async (ctx) => {
       await ctx.reply('Welcome to Grand Ethio Techs Bot!\n\nYou are not an admin of any groups yet. Add me to a group and make me administrator to get started.');
       return;
     }
-    let text = 'GroupBooster\nat your service! Welcome to your group control center, select:\n\n';
-    text += 'Group : test\nCredit 24 days \\ Group ID -1005683119104\n\n';
+    let text = 'GroupBooster\nat your service! Welcome to your group control center.\n\nSelect a group to configure:';
+    const keyboard = [];
+    for (const g of adminGroups) {
+      keyboard.push([{ text: g.title + ' (' + g.telegram_id + ')', callback_data: 'selectgroup:' + g.telegram_id }]);
+    }
+    keyboard.push([{ text: '🔙 Back', callback_data: 'menu_main' }]);
     await ctx.reply(text, {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '🔙 Back', callback_data: 'menu_main' }, { text: 'Next ➡️', callback_data: 'menu_next' }],
-          [{ text: '👑 Get the pro version 👑', callback_data: 'menu_pro' }],
-          [{ text: '✌️ Group settings ✌️', callback_data: 'menu_settings' }, { text: '📋 Events 📋', callback_data: 'menu_events' }],
-          [{ text: '🔒 Locks 🔒', callback_data: 'menu_locks' }, { text: '✂️ Filters ✂️', callback_data: 'menu_filters' }],
-          [{ text: '📐 Justs 📐', callback_data: 'menu_justs' }],
-          [{ text: '📋 List of administrators 📋', callback_data: 'menu_admins' }, { text: '📋 List of free users 📋', callback_data: 'menu_freeusers' }],
-          [{ text: '🌂 Smart answers 🌂', callback_data: 'menu_smartanswers' }, { text: '🔄 Repetitive messages 🔄', callback_data: 'menu_repetitive' }],
-          [{ text: '📌 Auto pin 📌', callback_data: 'menu_autopin' }],
-          [{ text: '⚡ Silence mode Settings ⚡', callback_data: 'menu_silence' }, { text: '🤖 I\'m not a robot 🤖', callback_data: 'menu_captcha' }],
-          [{ text: '🤖 What to do with the robot adder? 🤖', callback_data: 'menu_adder' }],
-          [{ text: '⚡ MemberBooster ⚡', callback_data: 'menu_booster' }],
-          [{ text: '💎 Instructions guide 💎', callback_data: 'menu_instructions' }],
-          [{ text: '🔙 Back', callback_data: 'menu_main' }]
-        ]
-      }
+      reply_markup: { inline_keyboard: keyboard }
     });
   }
 });
@@ -476,36 +464,29 @@ bot.on('callback_query', async (ctx) => {
   const data = ctx.update.callback_query.data;
   const userId = ctx.update.callback_query.from.id;
 
-  // Main menu
-  if (data === 'menu_main') {
+  // Try to answer callback quickly to avoid "loading" state on button
+  try { await ctx.answerCbQuery(); } catch (e) {}
+
+  // Main menu - show group selection first
+  if (data === 'menu_main' || data === 'menu_start') {
     const adminGroups = await getUserAdminGroups(userId);
     if (adminGroups.length === 0) {
-      await ctx.editMessageText('Welcome to Grand Ethio Techs Bot!\n\nYou are not an admin of any groups yet.');
+      await ctx.editMessageText('Welcome to Grand Ethio Techs Bot!\n\nYou are not an admin of any groups yet. Add me to a group and make me administrator to get started.');
       return;
     }
-    await ctx.editMessageText('GroupBooster\nat your service! Welcome to your group control center, select:\n\nGroup : test\nCredit 24 days \\ Group ID -1005683119104', {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '🔙 Back', callback_data: 'menu_main' }, { text: 'Next ➡️', callback_data: 'menu_next' }],
-          [{ text: '👑 Get the pro version 👑', callback_data: 'menu_pro' }],
-          [{ text: '✌️ Group settings ✌️', callback_data: 'menu_settings' }, { text: '📋 Events 📋', callback_data: 'menu_events' }],
-          [{ text: '🔒 Locks 🔒', callback_data: 'menu_locks' }, { text: '✂️ Filters ✂️', callback_data: 'menu_filters' }],
-          [{ text: '📐 Justs 📐', callback_data: 'menu_justs' }],
-          [{ text: '📋 List of administrators 📋', callback_data: 'menu_admins' }, { text: '📋 List of free users 📋', callback_data: 'menu_freeusers' }],
-          [{ text: '🌂 Smart answers 🌂', callback_data: 'menu_smartanswers' }, { text: '🔄 Repetitive messages 🔄', callback_data: 'menu_repetitive' }],
-          [{ text: '📌 Auto pin 📌', callback_data: 'menu_autopin' }],
-          [{ text: '⚡ Silence mode Settings ⚡', callback_data: 'menu_silence' }, { text: '🤖 I\'m not a robot 🤖', callback_data: 'menu_captcha' }],
-          [{ text: '🤖 What to do with the robot adder? 🤖', callback_data: 'menu_adder' }],
-          [{ text: '⚡ MemberBooster ⚡', callback_data: 'menu_booster' }],
-          [{ text: '💎 Instructions guide 💎', callback_data: 'menu_instructions' }],
-          [{ text: '🔙 Back', callback_data: 'menu_main' }]
-        ]
-      }
+    let text = 'GroupBooster\nat your service! Welcome to your group control center.\n\nSelect a group to configure:';
+    const keyboard = [];
+    for (const g of adminGroups) {
+      keyboard.push([{ text: g.title + ' (' + g.telegram_id + ')', callback_data: 'selectgroup:' + g.telegram_id }]);
+    }
+    keyboard.push([{ text: '🔙 Back', callback_data: 'menu_main' }]);
+    await ctx.editMessageText(text, {
+      reply_markup: { inline_keyboard: keyboard }
     });
     return;
   }
 
-  // Group selection for DM commands
+  // Group selected - show configuration menu
   if (data.startsWith('selectgroup:')) {
     const telegramId = parseInt(data.split(':')[1], 10);
     const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
@@ -514,9 +495,10 @@ bot.on('callback_query', async (ctx) => {
       return;
     }
     const g = r.rows[0];
-    ctx.session = ctx.session || {};
-    ctx.session.selectedGroup = g;
-    await ctx.editMessageText('Selected group: ' + g.title + ' (' + g.telegram_id + ')\n\nUse the menu below to configure:', {
+    let text = 'GroupBooster\nat your service! Welcome to your group control center, select:\n\n';
+    text += 'Group : ' + g.title + '\n';
+    text += 'Group ID : ' + g.telegram_id + '\n\n';
+    await ctx.editMessageText(text, {
       reply_markup: {
         inline_keyboard: [
           [{ text: '🔒 Locks', callback_data: 'menu_locks:' + g.telegram_id }],
@@ -533,11 +515,11 @@ bot.on('callback_query', async (ctx) => {
     return;
   }
 
-  // Group-specific menu handlers (callback_data: menu_*:telegram_id)
+  // Group-specific menu handlers
   if (data.startsWith('menu_locks:')) {
     const telegramId = parseInt(data.split(':')[1], 10);
     const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const locks = await getAllLocks(g.id);
     let text = '🔒 Locks\nGroup: ' + g.title + '\n\n';
@@ -571,7 +553,7 @@ bot.on('callback_query', async (ctx) => {
   if (data.startsWith('menu_filters:')) {
     const telegramId = parseInt(data.split(':')[1], 10);
     const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const filters = await getFilters(g.id);
     let text = '✂️ Filters\nGroup: ' + g.title + '\n\n';
@@ -593,7 +575,7 @@ bot.on('callback_query', async (ctx) => {
   if (data.startsWith('menu_silence:')) {
     const telegramId = parseInt(data.split(':')[1], 10);
     const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const silent = await getSilentMode(g.id);
     let text = '⚡ Silence mode Settings\nGroup: ' + g.title + '\n\n';
@@ -612,7 +594,7 @@ bot.on('callback_query', async (ctx) => {
   if (data.startsWith('menu_admins:')) {
     const telegramId = parseInt(data.split(':')[1], 10);
     const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const admins = await getAdminsList(g.id);
     let text = '📋 List of administrators\nGroup: ' + g.title + '\n\n';
@@ -633,7 +615,7 @@ bot.on('callback_query', async (ctx) => {
   if (data.startsWith('menu_smartanswers:')) {
     const telegramId = parseInt(data.split(':')[1], 10);
     const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const answers = await getSmartAnswers(g.id);
     let text = '🌂 Smart answers\nGroup: ' + g.title + '\n\n';
@@ -654,7 +636,7 @@ bot.on('callback_query', async (ctx) => {
   if (data.startsWith('menu_repetitive:')) {
     const telegramId = parseInt(data.split(':')[1], 10);
     const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const rep = await getRepetitiveSettings(g.id);
     let text = '🔄 Repetitive messages\nGroup: ' + g.title + '\n\n';
@@ -676,7 +658,7 @@ bot.on('callback_query', async (ctx) => {
   if (data.startsWith('menu_autopin:')) {
     const telegramId = parseInt(data.split(':')[1], 10);
     const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const pin = await getAutoPin(g.id);
     let text = '📌 Auto pin\nGroup: ' + g.title + '\n\n';
@@ -762,8 +744,6 @@ bot.on('callback_query', async (ctx) => {
     });
     return;
   }
-
-  await ctx.answerCbQuery();
 });
 
 // ============================================================================
