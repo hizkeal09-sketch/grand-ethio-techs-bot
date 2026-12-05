@@ -464,8 +464,10 @@ bot.on('callback_query', async (ctx) => {
   const data = ctx.update.callback_query.data;
   const userId = ctx.update.callback_query.from.id;
 
+  console.log('CALLBACK_QUERY:', data, 'from user:', userId);
+
   // Try to answer callback quickly to avoid "loading" state on button
-  try { await ctx.answerCbQuery(); } catch (e) {}
+  try { await ctx.answerCbQuery(); } catch (e) { console.log('answerCbQuery error:', e.message); }
 
   // Main menu - show group selection first
   if (data === 'menu_main' || data === 'menu_start') {
