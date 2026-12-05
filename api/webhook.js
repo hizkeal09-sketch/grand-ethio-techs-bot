@@ -118,6 +118,79 @@ async function deleteAutoPin(gid) {
   await pool.query('DELETE FROM auto_pin WHERE group_id = $1', [gid]);
 }
 
+async function getDefinitions(gid) {
+  const r = await pool.query('SELECT * FROM group_definitions WHERE group_id = $1 ORDER BY word', [gid]);
+  return r.rows;
+}
+
+async function addDefinition(gid, word, def) {
+  const r = await pool.query(`INSERT INTO group_definitions (group_id, word, definition, created_at)
+    VALUES ($1,$2,$3,CURRENT_TIMESTAMP)
+    ON CONFLICT (group_id, word) DO UPDATE SET definition = $3, created_at = CURRENT_TIMESTAMP RETURNING *`,
+    [gid, word, def]);
+  return r.rows[0];
+}
+
+async function removeDefinition(gid, word) {
+  const r = await pool.query('DELETE FROM group_definitions WHERE group_id = $1 AND word = $2 RETURNING *', [gid, word]);
+  return r.rows[0] || null;
+}
+
+async function cleanupExpiredExceptions() {
+  await pool.query('DELETE FROM group_exceptions WHERE expires_at < CURRENT_TIMESTAMP');
+}
+
+async function isExceptionActive(gid, uid, restrictionType) {
+  const r = await pool.query(
+    'SELECT * FROM group_exceptions WHERE group_id = $1 AND user_telegram_id = $2 AND restriction_type = $3 AND expires_at > CURRENT_TIMESTAMP',
+    [gid, uid, restrictionType]
+  );
+  return r.rows.length > 0;
+}
+
+async function addException(gid, uid, restrictionType, expiresAt) {
+  const r = await pool.query(`INSERT INTO group_exceptions (group_id, user_telegram_id, restriction_type, expires_at, created_at)
+    VALUES ($1,$2,$3,$4,CURRENT_TIMESTAMP)
+    ON CONFLICT (group_id, user_telegram_id, restriction_type)
+    DO UPDATE SET expires_at = $4, created_at = CURRENT_TIMESTAMP RETURNING *`,
+    [gid, uid, restrictionType, expiresAt]);
+  return r.rows[0];
+}
+
+async function removeException(gid, uid, restrictionType) {
+  const r = await pool.query(
+    'DELETE FROM group_exceptions WHERE group_id = $1 AND user_telegram_id = $2 AND restriction_type = $3 RETURNING *',
+    [gid, uid, restrictionType]
+  );
+  return r.rows[0] || null;
+}
+
+async function getExceptions(gid) {
+  const r = await pool.query(
+    'SELECT * FROM group_exceptions WHERE group_id = $1 AND expires_at > CURRENT_TIMESTAMP ORDER BY restriction_type, user_telegram_id',
+    [gid]
+  );
+  return r.rows;
+}
+
+async function getRepetitiveSettings(gid) {
+  const r = await pool.query('SELECT * FROM group_repetitive_settings WHERE group_id = $1', [gid]);
+  return r.rows[0] || null;
+}
+
+async function setRepetitiveSettings(gid, enabled, mode, messageLimit, timeWindow) {
+  const r = await pool.query(`INSERT INTO group_repetitive_settings (group_id, enabled, mode, message_limit, time_window_seconds, created_at)
+    VALUES ($1,$2,$3,$4,$5,CURRENT_TIMESTAMP)
+    ON CONFLICT (group_id) DO UPDATE SET enabled = $2, mode = $3, message_limit = $4, time_window_seconds = $5, created_at = CURRENT_TIMESTAMP RETURNING *`,
+    [gid, enabled, mode, messageLimit, timeWindow]);
+  return r.rows[0];
+}
+
+async function logActivity(gid, uid, action, details) {
+  await pool.query(`INSERT INTO activity_logs (group_id, user_telegram_id, action, details, created_at)
+    VALUES ($1,$2,$3,$4,CURRENT_TIMESTAMP)`, [gid, uid || null, action, details || null]);
+}
+
 async function getAdminsList(gid) {
   const r = await pool.query('SELECT * FROM admins WHERE group_id = $1 ORDER BY created_at DESC', [gid]);
   return r.rows;
@@ -128,11 +201,6 @@ async function addAdmin(gid, uid, role, addedBy) {
     VALUES ($1,$2,$3,$4,CURRENT_TIMESTAMP)
     ON CONFLICT (group_id, user_telegram_id) DO UPDATE SET role = EXCLUDED.role`,
     [gid, uid, role || 'admin', addedBy || null]);
-}
-
-async function logActivity(gid, uid, action, details) {
-  await pool.query(`INSERT INTO activity_logs (group_id, user_telegram_id, action, details, created_at)
-    VALUES ($1,$2,$3,$4,CURRENT_TIMESTAMP)`, [gid, uid || null, action, details || null]);
 }
 
 async function getAdditionCount(gid, uid) {
@@ -261,89 +329,10 @@ async function isAdminCheck(uid, gid) {
   } catch (e) { return false; }
 }
 
-// Get groups where the user is an admin (for DM-based configuration)
-async function getUserAdminGroups(uid) {
-  try {
-    const r = await pool.query('SELECT id, telegram_id, title FROM groups ORDER BY title');
-    const adminGroups = [];
-    for (const row of r.rows) {
-      try {
-        const m = await bot.telegram.getChatMember(row.telegram_id, uid);
-        if (m.status === 'creator' || m.status === 'administrator') {
-          adminGroups.push(row);
-        }
-      } catch (e) {}
-    }
-    return adminGroups;
-  } catch (e) { return []; }
-}
-
-// Helper: resolve group for DM-only commands
-// Returns { group, args } or null (and sends error message to user)
-async function resolveDMGroup(ctx, args) {
-  if (!ctx.chat || ctx.chat.type !== 'private') {
-    await ctx.reply('⚠️ This command only works in direct message with the bot.\nPlease DM @GrandEthioTechsBot to configure your groups.');
-    return null;
-  }
-  
-  let groupIdArg = null;
-  let remainingArgs = args;
-  if (args.length > 0) {
-    const potentialId = parseInt(args[0], 10);
-    if (!isNaN(potentialId) && potentialId < 0) {
-      groupIdArg = potentialId;
-      remainingArgs = args.slice(1);
-    }
-  }
-  
-  if (groupIdArg) {
-    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [groupIdArg]);
-    if (r.rows.length === 0) {
-      await ctx.reply('❌ Group not found: ' + groupIdArg + '\nUse /groups to see your groups.');
-      return null;
-    }
-    return { group: r.rows[0], args: remainingArgs };
-  }
-  
-  const adminGroups = await getUserAdminGroups(ctx.from.id);
-  if (adminGroups.length === 0) {
-    await ctx.reply('❌ You are not an admin of any groups with this bot.');
-    return null;
-  }
-  if (adminGroups.length === 1) {
-    return { group: adminGroups[0], args: remainingArgs };
-  }
-  
-  let text = '🔸 Select a group:\n\n';
-  adminGroups.forEach((gr, i) => {
-    text += (i + 1) + '. ' + gr.title + ' (`' + gr.telegram_id + '`)\n';
-  });
-  text += '\nUsage: /command <group_id> <args>';
-  await ctx.reply(text);
-  return null;
-}
-
-// /groups - List groups the user administers
-bot.command('groups', async (ctx) => {
-  if (!ctx.chat || ctx.chat.type !== 'private') {
-    await ctx.reply('⚠️ Use this command in direct message with the bot.');
-    return;
-  }
-  const adminGroups = await getUserAdminGroups(ctx.from.id);
-  if (adminGroups.length === 0) {
-    await ctx.reply('❌ You are not an admin of any groups with this bot.');
-    return;
-  }
-  let text = '🔸 Your Groups\n\n';
-  adminGroups.forEach((gr, i) => {
-    text += (i + 1) + '. ' + gr.title + '\n   ID: `' + gr.telegram_id + '`\n   DB ID: `' + gr.id + '`\n';
-  });
-  await ctx.reply(text);
-});
-
 async function getBotPermissions(gid) {
   try {
-    const m = await bot.telegram.getChatMember(gid, bot.options ? (bot.options.bot ? bot.options.bot.id : 0) : 0);
+    const botInfo = await bot.telegram.getMe();
+    const m = await bot.telegram.getChatMember(gid, botInfo.id);
     if (!m) return null;
     return {
       can_manage_chat: m.can_manage_chat || false,
@@ -366,652 +355,190 @@ async function getBotPermissions(gid) {
 const SUPER_ADMIN_IDS = (process.env.SUPER_ADMIN_IDS || '').split(',').map(i => i.trim()).filter(Boolean);
 function isSuperAdmin(uid) { return SUPER_ADMIN_IDS.includes(String(uid)); }
 
-// ============================================================================
-// DEFINITIONS
-// ============================================================================
-
-async function getDefinition(gid, word) {
-  const r = await pool.query('SELECT * FROM group_definitions WHERE group_id = $1 AND word = $2', [gid, word]);
-  return r.rows[0] || null;
+async function getUserAdminGroups(uid) {
+  try {
+    const r = await pool.query('SELECT id, telegram_id, title FROM groups ORDER BY title');
+    const adminGroups = [];
+    for (const row of r.rows) {
+      try {
+        const m = await bot.telegram.getChatMember(row.telegram_id, uid);
+        if (m.status === 'creator' || m.status === 'administrator') {
+          adminGroups.push(row);
+        }
+      } catch (e) {}
+    }
+    return adminGroups;
+  } catch (e) { return []; }
 }
 
-async function addDefinition(gid, word, def) {
-  const r = await pool.query(`INSERT INTO group_definitions (group_id, word, definition, created_at)
-    VALUES ($1,$2,$3,CURRENT_TIMESTAMP)
-    ON CONFLICT (group_id, word) DO UPDATE SET definition = $3, created_at = CURRENT_TIMESTAMP RETURNING *`,
-    [gid, word, def]);
-  return r.rows[0];
+// Resolve group from DM context - supports optional group_id as first arg
+async function resolveDMGroup(ctx, rawArgs) {
+  if (!ctx.chat || ctx.chat.type !== 'private') {
+    await ctx.reply('⚠️ This command only works in direct message with the bot.\nPlease DM @GrandEthioTechsBot to configure your groups.');
+    return null;
+  }
+  let groupIdArg = null;
+  let remainingArgs = rawArgs;
+  if (rawArgs.length > 0) {
+    const potentialId = parseInt(rawArgs[0], 10);
+    if (!isNaN(potentialId) && potentialId < 0) {
+      groupIdArg = potentialId;
+      remainingArgs = rawArgs.slice(1);
+    }
+  }
+  if (groupIdArg) {
+    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [groupIdArg]);
+    if (r.rows.length === 0) {
+      await ctx.reply('❌ Group not found: ' + groupIdArg + '\nUse /groups to see your groups.');
+      return null;
+    }
+    return { group: r.rows[0], args: remainingArgs };
+  }
+  const adminGroups = await getUserAdminGroups(ctx.from.id);
+  if (adminGroups.length === 0) {
+    await ctx.reply('❌ You are not an admin of any groups with this bot.');
+    return null;
+  }
+  if (adminGroups.length === 1) {
+    return { group: adminGroups[0], args: remainingArgs };
+  }
+  let text = '🔸 Select a group:\n\n';
+  adminGroups.forEach((gr, i) => {
+    text += (i + 1) + '. ' + gr.title + ' (`' + gr.telegram_id + '`)\n';
+  });
+  text += '\nUsage: /command <group_id> <args>';
+  await ctx.reply(text);
+  return null;
 }
 
-async function removeDefinition(gid, word) {
-  const r = await pool.query('DELETE FROM group_definitions WHERE group_id = $1 AND word = $2 RETURNING *', [gid, word]);
-  return r.rows[0] || null;
-}
-
-async function getDefinitions(gid) {
-  const r = await pool.query('SELECT * FROM group_definitions WHERE group_id = $1 ORDER BY word', [gid]);
-  return r.rows;
-}
-
-// ============================================================================
-// TIMED EXCEPTIONS
-// ============================================================================
-
-async function cleanupExpiredExceptions() {
-  await pool.query('DELETE FROM group_exceptions WHERE expires_at < CURRENT_TIMESTAMP');
-}
-
-async function isExceptionActive(gid, uid, restrictionType) {
-  const r = await pool.query(
-    'SELECT * FROM group_exceptions WHERE group_id = $1 AND user_telegram_id = $2 AND restriction_type = $3 AND expires_at > CURRENT_TIMESTAMP',
-    [gid, uid, restrictionType]
-  );
-  return r.rows.length > 0;
-}
-
-async function addException(gid, uid, restrictionType, expiresAt) {
-  const r = await pool.query(`INSERT INTO group_exceptions (group_id, user_telegram_id, restriction_type, expires_at, created_at)
-    VALUES ($1,$2,$3,$4,CURRENT_TIMESTAMP)
-    ON CONFLICT (group_id, user_telegram_id, restriction_type)
-    DO UPDATE SET expires_at = $4, created_at = CURRENT_TIMESTAMP RETURNING *`,
-    [gid, uid, restrictionType, expiresAt]);
-  return r.rows[0];
-}
-
-async function removeException(gid, uid, restrictionType) {
-  const r = await pool.query(
-    'DELETE FROM group_exceptions WHERE group_id = $1 AND user_telegram_id = $2 AND restriction_type = $3 RETURNING *',
-    [gid, uid, restrictionType]
-  );
-  return r.rows[0] || null;
-}
-
-async function getExceptions(gid) {
-  const r = await pool.query(
-    'SELECT * FROM group_exceptions WHERE group_id = $1 AND expires_at > CURRENT_TIMESTAMP ORDER BY restriction_type, user_telegram_id',
-    [gid]
-  );
-  return r.rows;
-}
-
-// ============================================================================
-// REPETITIVE MESSAGE SETTINGS
-// ============================================================================
-
-async function getRepetitiveSettings(gid) {
-  const r = await pool.query('SELECT * FROM group_repetitive_settings WHERE group_id = $1', [gid]);
-  return r.rows[0] || null;
-}
-
-async function setRepetitiveSettings(gid, enabled, mode, messageLimit, timeWindow) {
-  const r = await pool.query(`INSERT INTO group_repetitive_settings (group_id, enabled, mode, message_limit, time_window_seconds, created_at)
-    VALUES ($1,$2,$3,$4,$5,CURRENT_TIMESTAMP)
-    ON CONFLICT (group_id) DO UPDATE SET enabled = $2, mode = $3, message_limit = $4, time_window_seconds = $5, created_at = CURRENT_TIMESTAMP RETURNING *`,
-    [gid, enabled, mode, messageLimit, timeWindow]);
-  return r.rows[0];
-}
-
-// SUPER_ADMIN_IDS defined below
+// /groups - List groups the user administers (DM only)
+bot.command('groups', async (ctx) => {
+  if (!ctx.chat || ctx.chat.type !== 'private') {
+    await ctx.reply('⚠️ Use this command in direct message with the bot.');
+    return;
+  }
+  const adminGroups = await getUserAdminGroups(ctx.from.id);
+  if (adminGroups.length === 0) {
+    await ctx.reply('❌ You are not an admin of any groups with this bot.');
+    return;
+  }
+  let text = '🔸 Your Groups\n\n';
+  adminGroups.forEach((gr, i) => {
+    text += (i + 1) + '. ' + gr.title + '\n   ID: `' + gr.telegram_id + '`\n   DB ID: `' + gr.id + '`\n';
+  });
+  await ctx.reply(text);
+});
 
 // ============================================================================
-// COMMANDS
+// /start - Main menu (DM only)
 // ============================================================================
 
 bot.command('start', async (ctx) => {
   await upsertUser(ctx.from);
   if (ctx.chat && (ctx.chat.type === 'group' || ctx.chat.type === 'supergroup')) {
     await ensureGroup(ctx.chat);
-    const g = await ensureGroup(ctx.chat);
-    await logActivity(g.id, ctx.from.id, 'start', 'Bot started in group');
-    await ctx.reply('Grand Ethio Techs Bot has been added to ' + (ctx.chat.title || 'this group') + '! Use /admin to configure.');
+    await ctx.reply('Grand Ethio Techs Bot has been added to ' + (ctx.chat.title || 'this group') + '! Use /groups in DM to configure.');
   } else {
-    await ctx.reply('Grand Ethio Techs Bot Help:\n/start - Start the bot\n/help - Show this help\n/admin - Administrator dashboard\n/stats - Group statistics\n/locks - View locks\n/silent - Toggle silent mode\n/filter - Manage filters\n/smartanswer - Manage smart answers\n/autopin - Auto pin messages\n/autosilent - Auto silent mode\n/textcontrol - Text limits\n/leaderboard - Top members\n/check - Verification status');
-  }
-});
-
-bot.command('help', async (ctx) => {
-  await upsertUser(ctx.from);
-  await ctx.reply('Grand Ethio Techs Bot Help:\n/start - Start the bot\n/help - Show this help\n/admin - Administrator dashboard\n/stats - Group statistics\n/locks - View locks\n/silent - Toggle silent mode\n/filter - Manage filters\n/smartanswer - Manage smart answers\n/autopin - Auto pin messages\n/autosilent - Auto silent mode\n/textcontrol - Text limits\n/leaderboard - Top members\n/check - Verification status');
-});
-
-bot.command('admin', async (ctx) => {
-  if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) {
-    await ctx.reply('Use this command in a group.');
-    return;
-  }
-  const isAdmin = await isAdminCheck(ctx.from.id, ctx.chat.id);
-  if (!isAdmin && !isSuperAdmin(ctx.from.id)) {
-    await ctx.reply('This command is for administrators only.');
-    return;
-  }
-  const g = await ensureGroup(ctx.chat);
-  const s = await getGroupSettings(g.id);
-  const locks = await getAllLocks(g.id);
-  const silent = await getSilentMode(g.id);
-  let text = '🔒 Group Settings Dashboard\n\n';
-  text += 'Target additions: ' + (s ? s.target_additions : 5) + '\n';
-  text += 'Channel verification: ' + (s && s.channel_verification ? 'Enabled' : 'Disabled') + '\n';
-  text += 'Silent mode: ' + (silent && silent.is_active ? '🔇 Active' : '🔊 Off') + '\n';
-  if (locks.length > 0) {
-    text += '\nActive locks:\n';
-    locks.forEach(l => { if (l.is_locked) text += '  ✅ ' + l.lock_type + '\n'; });
-  }
-  text += '\nUse /locks to view all locks.\nUse /lock <type> to toggle a lock.\nUse /silent to toggle silent mode.';
-  await ctx.reply(text);
-});
-
-bot.command('stats', async (ctx) => {
-  if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
-  const isAdmin = await isAdminCheck(ctx.from.id, ctx.chat.id);
-  if (!isAdmin && !isSuperAdmin(ctx.from.id)) { await ctx.reply('Admins only.'); return; }
-  const g = await ensureGroup(ctx.chat);
-  const st = await getGroupStats(g.id);
-  await ctx.reply('📊 Group Statistics\nTotal additions: ' + st.totalAdditions + '\nVerified: ' + st.verifiedMembers + '\nPending: ' + st.pendingMembers + '\nRequired channels: ' + st.requiredChannels);
-});
-
-bot.command('check', async (ctx) => {
-  await upsertUser(ctx.from);
-  if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
-  const g = await ensureGroup(ctx.chat);
-  const v = await getVerification(g.id, ctx.from.id);
-  const s = await getGroupSettings(g.id);
-  const c = await getAdditionCount(g.id, ctx.from.id);
-  const target = s ? s.target_additions : 5;
-  const complete = await isVerificationComplete(g.id, ctx.from.id);
-  await ctx.reply('Your verification: ' + (complete ? '✅ Verified' : '⏳ Pending') + '\nAdditions: ' + c + '/' + target);
-});
-
-bot.command('leaderboard', async (ctx) => {
-  if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
-  const g = await ensureGroup(ctx.chat);
-  const lb = await getLeaderboard(g.id, 10);
-  let text = '🏆 Leaderboard - Top 10\n\n';
-  if (lb.length === 0) text += 'No additions yet.';
-  else lb.forEach((e, i) => { text += '#' + (i + 1) + '. ' + e.user_id + ' - ' + e.additions + ' additions\n'; });
-  await ctx.reply(text);
-});
-
-bot.command('locks', async (ctx) => {
-  if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
-  const isAdmin = await isAdminCheck(ctx.from.id, ctx.chat.id);
-  if (!isAdmin && !isSuperAdmin(ctx.from.id)) { await ctx.reply('Admins only.'); return; }
-  const g = await ensureGroup(ctx.chat);
-  const locks = await getAllLocks(g.id);
-  const silent = await getSilentMode(g.id);
-  const tc = await getTextControl(g.id);
-  const filters = await getFilters(g.id);
-  const answers = await getSmartAnswers(g.id);
-  let text = '🔒 Group Locks & Settings\n\n';
-  if (locks.length === 0) text += 'No locks configured.\n';
-  else {
-    text += 'Locks:\n';
-    locks.forEach(l => { text += (l.is_locked ? '✅' : '✖️') + ' ' + l.lock_type + '\n'; });
-  }
-  text += '\nSilent Mode: ' + (silent && silent.is_active ? '🔇 Active' : '🔊 Off') + '\n';
-  if (tc) {
-    text += '\n📝 Text Control:\n  Max text: ' + (tc.max_text_length || 0) + '\n  Max words: ' + (tc.max_word_count || 0) + '\n  Max emoji: ' + (tc.max_emoji_count || 0);
-  }
-  text += '\n\nFilters: ' + filters.length + '\nSmart Answers: ' + answers.length;
-  text += '\n\nUse /lock <type> to toggle.\nUse /silent to toggle silent mode.\nUse /textcontrol <maxText> <minText> <maxWords> <minWords> <maxEmoji>.';
-  await ctx.reply(text);
-});
-
-bot.command('lock', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const type = args[0];
-  if (!type) { await ctx.reply('Usage: /lock <group_id> <type>\nExample: /lock -1001234567 link'); return; }
-  const existing = await getLock(g.id, type);
-  const newStatus = !existing || !existing.is_locked;
-  await setLock(g.id, type, newStatus);
-  await ctx.reply((newStatus ? '✅' : '✖️') + ' Lock ' + type + ' ' + (newStatus ? 'enabled' : 'disabled') + '\nGroup: ' + g.title);
-  await logActivity(g.id, ctx.from.id, 'toggle_lock', 'Toggled ' + type + ' to ' + newStatus + ' in ' + g.title);
-});
-
-bot.command('unlock', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const type = args[0];
-  if (!type) { await ctx.reply('Usage: /unlock <group_id> <type>\nExample: /unlock -1001234567 link'); return; }
-  await setLock(g.id, type, false);
-  await ctx.reply('✖️ Lock ' + type + ' disabled\nGroup: ' + g.title);
-  await logActivity(g.id, ctx.from.id, 'unlock', 'Unlocked ' + type + ' in ' + g.title);
-});
-
-bot.command('silent', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  const existing = await getSilentMode(g.id);
-  const newStatus = !existing || !existing.is_active;
-  await setSilentMode(g.id, newStatus);
-  await ctx.reply(newStatus ? '🔇 Silent mode activated' : '🔊 Silent mode deactivated\nGroup: ' + g.title);
-  await logActivity(g.id, ctx.from.id, 'toggle_silent', 'Silent mode ' + (newStatus ? 'activated' : 'deactivated') + ' in ' + g.title);
-});
-
-bot.command('textcontrol', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const mx = parseInt(args[0], 10) || 0;
-  const mn = parseInt(args[1], 10) || 0;
-  const mxw = parseInt(args[2], 10) || 0;
-  const mnw = parseInt(args[3], 10) || 0;
-  const mxemoji = parseInt(args[4], 10) || 0;
-  await setTextControl(g.id, mx, mn, mxw, mnw, mxemoji);
-  await ctx.reply('📝 Text Control:\nMax text: ' + (mx || 0) + '\nMin text: ' + (mn || 0) + '\nMax words: ' + (mxw || 0) + '\nMin words: ' + (mnw || 0) + '\nMax emoji: ' + (mxemoji || 0) + '\nGroup: ' + g.title);
-  await logActivity(g.id, ctx.from.id, 'set_textcontrol', 'Set text control limits in ' + g.title);
-});
-
-bot.command('filter', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const action = args[0];
-  const word = args[1];
-  if (action === 'add' && word) {
-    await addFilter(g.id, 'word', word);
-    await ctx.reply('✅ Filter added: ' + word + '\nGroup: ' + g.title);
-    await logActivity(g.id, ctx.from.id, 'add_filter', 'Added filter: ' + word + ' in ' + g.title);
-  } else if (action === 'remove' && word) {
-    await removeFilter(g.id, word);
-    await ctx.reply('✖️ Filter removed: ' + word + '\nGroup: ' + g.title);
-    await logActivity(g.id, ctx.from.id, 'remove_filter', 'Removed filter: ' + word + ' in ' + g.title);
-  } else if (action === 'list') {
-    const filters = await getFilters(g.id);
-    if (filters.length === 0) await ctx.reply('No filters configured.\nGroup: ' + g.title);
-    else {
-      let text = '🙊 Filters (Group: ' + g.title + ')\n\n';
-      filters.forEach((f, i) => { text += (i + 1) + '. ' + f.filter_value + '\n'; });
-      await ctx.reply(text);
-    }
-  } else {
-    await ctx.reply('Usage: /filter <group_id> add <word> | /filter <group_id> remove <word> | /filter <group_id> list');
-  }
-});
-
-bot.command('smartanswer', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const action = args[0];
-  if (action === 'add') {
-    const trig = args[1];
-    const resp = args.slice(2).join(' ');
-    if (!trig || !resp) { await ctx.reply('Usage: /smartanswer <group_id> add <trigger> <response>\nExample: /smartanswer -1001234567 add hello hi'); return; }
-    await addSmartAnswer(g.id, trig, resp);
-    await ctx.reply('✅ Smart answer added: "' + trig + '" → "' + resp + '"\nGroup: ' + g.title);
-    await logActivity(g.id, ctx.from.id, 'add_smartanswer', 'Added: ' + trig + ' in ' + g.title);
-  } else if (action === 'remove') {
-    const trig = args[1];
-    if (!trig) { await ctx.reply('Usage: /smartanswer <group_id> remove <trigger>\nExample: /smartanswer -1001234567 remove hello'); return; }
-    await removeSmartAnswer(g.id, trig);
-    await ctx.reply('✖️ Smart answer removed: ' + trig + '\nGroup: ' + g.title);
-    await logActivity(g.id, ctx.from.id, 'remove_smartanswer', 'Removed: ' + trig + ' in ' + g.title);
-  } else if (action === 'list') {
-    const answers = await getSmartAnswers(g.id);
-    if (answers.length === 0) await ctx.reply('No smart answers.\nGroup: ' + g.title);
-    else {
-      let text = '🤖 Smart Answers (Group: ' + g.title + ')\n\n';
-      answers.forEach((a, i) => { text += (i + 1) + '. "' + a.trigger_text + '" → "' + a.response_text + '"\n'; });
-      await ctx.reply(text);
-    }
-  } else {
-    await ctx.reply('Usage: /smartanswer <group_id> add <trigger> <response> | /smartanswer <group_id> remove <trigger> | /smartanswer <group_id> list');
-  }
-});
-
-bot.command('autopin', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const existing = await getAutoPin(g.id);
-  if (existing) {
-    await deleteAutoPin(g.id);
-    await ctx.reply('✖️ Auto-pin disabled\nGroup: ' + g.title);
-    await logActivity(g.id, ctx.from.id, 'disable_autopin', 'Disabled auto-pin in ' + g.title);
-  } else {
-    const msgId = parseInt(args[0], 10);
-    if (!msgId) { await ctx.reply('Usage: /autopin <group_id> <message_id>\nReply to a message in the group, note its ID, then use /autopin <group_id> <message_id> in DM.'); return; }
-    try {
-      await bot.telegram.pinChatMessage(g.telegram_id, msgId);
-      await setAutoPin(g.id, msgId);
-      await ctx.reply('✅ Auto-pin enabled for message ' + msgId + '\nGroup: ' + g.title);
-      await logActivity(g.id, ctx.from.id, 'enable_autopin', 'Enabled auto-pin for message ' + msgId + ' in ' + g.title);
-    } catch (e) { await ctx.reply('Failed to pin message. Make sure I have pin permissions.'); }
-  }
-});
-
-bot.command('autosilent', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const action = args[0];
-  const tz = args[1] || '+3.30';
-  if (action === 'enable') {
-    await pool.query(`INSERT INTO auto_silent (group_id, is_enabled, time_zone, created_at)
-      VALUES ($1,TRUE,$2,CURRENT_TIMESTAMP)
-      ON CONFLICT (group_id) DO UPDATE SET is_enabled = TRUE, time_zone = $2, created_at = CURRENT_TIMESTAMP`, [g.id, tz]);
-    await ctx.reply('⚡️ Auto silent mode enabled (timezone: ' + tz + ')\nGroup: ' + g.title);
-    await logActivity(g.id, ctx.from.id, 'enable_autosilent', 'Enabled auto silent: ' + tz + ' in ' + g.title);
-  } else if (action === 'disable') {
-    await pool.query(`INSERT INTO auto_silent (group_id, is_enabled, time_zone, created_at)
-      VALUES ($1,FALSE,$2,CURRENT_TIMESTAMP)
-      ON CONFLICT (group_id) DO UPDATE SET is_enabled = FALSE, time_zone = $2, created_at = CURRENT_TIMESTAMP`, [g.id, tz]);
-    await ctx.reply('⚡️ Auto silent mode disabled\nGroup: ' + g.title);
-    await logActivity(g.id, ctx.from.id, 'disable_autosilent', 'Disabled auto silent in ' + g.title);
-  } else {
-    await ctx.reply('Usage: /autosilent <group_id> enable <timezone> | /autosilent <group_id> disable\nExample: /autosilent -1001234567 enable +3.30');
-  }
-});
-
-bot.command('settarget', async (ctx) => {
-  if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
-  const isAdmin = await isAdminCheck(ctx.from.id, ctx.chat.id);
-  if (!isAdmin && !isSuperAdmin(ctx.from.id)) { await ctx.reply('Admins only.'); return; }
-  const args = ctx.message.text.trim().split(/\s+/).slice(1);
-  const target = parseInt(args[0], 10);
-  if (!target || target < 1) { await ctx.reply('Invalid target number.'); return; }
-  const g = await ensureGroup(ctx.chat);
-  await setTargetAdditions(g.id, target);
-  await ctx.reply('Direct addition target set to ' + target + ' for this group.');
-  await logActivity(g.id, ctx.from.id, 'set_target', 'Target set to ' + target);
-});
-
-// ============================================================================
-// /test - Comprehensive group settings report
-// ============================================================================
-
-bot.command('test', async (ctx) => {
-  // DM-only command
-  if (!ctx.chat || ctx.chat.type !== 'private') {
-    await ctx.reply('⚠️ This command only works in direct message with the bot.\nPlease DM @GrandEthioTechsBot to configure your groups.');
-    return;
-  }
-  const args = ctx.message.text.trim().split(/\s+/).slice(1);
-  const groupArg = args[0];
-  let g = null;
-
-  if (groupArg) {
-    // Resolve group by telegram_id
-    const gid = parseInt(groupArg, 10);
-    if (!isNaN(gid)) {
-      const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [gid]);
-      if (r.rows.length > 0) {
-        g = r.rows[0];
-      }
-    }
-    if (!g) {
-      await ctx.reply('❌ Group not found: ' + groupArg + '\nUse /groups to see your groups.');
-      return;
-    }
-  } else {
-    const groups = await pool.query('SELECT id, telegram_id, title FROM groups ORDER BY title');
-    const adminGroups = [];
-    for (const row of groups.rows) {
-      try {
-        const m = await bot.telegram.getChatMember(row.telegram_id, ctx.from.id);
-        if (m.status === 'creator' || m.status === 'administrator') {
-          adminGroups.push(row);
-        }
-      } catch (e) {}
-    }
+    const adminGroups = await getUserAdminGroups(ctx.from.id);
     if (adminGroups.length === 0) {
-      await ctx.reply('❌ You are not an admin of any groups with this bot.');
+      await ctx.reply('Welcome to Grand Ethio Techs Bot!\n\nYou are not an admin of any groups yet. Add me to a group and make me administrator to get started.');
       return;
     }
-    if (adminGroups.length === 1) {
-      g = adminGroups[0];
-    } else {
-      let text = '🔸 Select a group:\n\n';
-      adminGroups.forEach((gr, i) => {
-        text += (i + 1) + '. ' + gr.title + ' (`' + gr.telegram_id + '`)\n';
-      });
-      text += '\nUsage: /test <group_id>\nExample: /test -1001234567';
-      await ctx.reply(text);
-      return;
-    }
-  }
-  const s = await getGroupSettings(g.id);
-  const locks = await getAllLocks(g.id);
-  const silent = await getSilentMode(g.id);
-  const tc = await getTextControl(g.id);
-  const filters = await getFilters(g.id);
-  const definitions = await getDefinitions(g.id);
-  const answers = await getSmartAnswers(g.id);
-  const exceptions = await getExceptions(g.id);
-  const autoSilent = await pool.query('SELECT * FROM auto_silent WHERE group_id = $1', [g.id]);
-  const repSettings = await getRepetitiveSettings(g.id);
-  const perms = await getBotPermissions(g.telegram_id);
-
-  let text = '🔸 Group Settings Report\n\n';
-  text += '✌ The Robot Reports ✌\n\n';
-  text += '🌏 Language: ' + (s ? s.language : 'en') + ' 🇺🇸\n\n';
-
-  text += '🔶 Silent Mode\n';
-  text += '🔔 Group silent (mute) mode: ' + (silent && silent.is_active ? 'Active' : 'Inactive') + ' 🥳\n\n';
-
-  text += '🔶 Locks\n';
-  const lockTypes = [
-    'voice','audio','image','film','file','contact','game','location','sticker',
-    'gif','forward','link','site','at','welcome','user_left','join_message',
-    'add_user','bot','delete_welcome','warn','apk','poll','inline_button',
-    'bot_command','rtl','ltr','smart_protector','captcha','chat','welcome_date',
-    'hashtag','bot_sound','member_booster','emoji','emoji_counter','pre_filtered',
-    'pin_channel','new_line','flood','spoiler','nsfw','suspicious_ads',
-    'mute_warning','message_history','edit_message','booster_mute_warning',
-    'mute_unadded','story','admin','at_admin'
-  ];
-  const lockMap = {};
-  locks.forEach(l => { lockMap[l.lock_type] = l.is_locked; });
-  lockTypes.forEach(lt => {
-    const status = lockMap[lt] ? '✅' : '✖️';
-    text += status + ' Lock ' + lt.charAt(0).toUpperCase() + lt.slice(1) + '\n';
-  });
-
-  text += '\n🔶 Filters\n';
-  text += '🙊 Number of Filters: ' + filters.length + '\n';
-
-  text += '\n📚 Definitions\n';
-  text += '📚 Number of Defines: ' + definitions.length + '\n';
-
-  text += '\n🤖 Smart Answers\n';
-  text += '⚡ Number of Smart Answers: ' + answers.length + '\n';
-
-  text += '\n🔶 Auto Pin\n';
-  text += '⚡ Number of Auto Pin: ' + (await getAutoPin(g.id) ? 1 : 0) + '\n';
-
-  text += '\n🔶 Repetitive Messages\n';
-  text += '⚡ Number of Repetitive Messages: 0\n';
-  text += '⚡ Mode: ' + (repSettings ? repSettings.mode : 'copy') + '\n';
-
-  text += '\n🔶 Timed Exceptions\n';
-  text += '⚡ Number of Timed Exceptions: ' + exceptions.length + '\n';
-
-  text += '\n🔶 Justs / Restrictions\n';
-  text += '✖ Restriction number\n✖ Restriction voice\n✖ Restriction image\n✖ Restriction film\n✖ Restriction text\n';
-
-  text += '\n🔶 Text Control\n';
-  text += 'max text length => ' + (tc && tc.max_text_length > 0 ? tc.max_text_length : 'deactivate') + '\n';
-  text += 'min text length => ' + (tc && tc.min_text_length > 0 ? tc.min_text_length : 'deactivate') + '\n';
-  text += 'max word count => ' + (tc && tc.max_word_count > 0 ? tc.max_word_count : 'deactivate') + '\n';
-  text += 'min word count => ' + (tc && tc.min_word_count > 0 ? tc.min_word_count : 'deactivate') + '\n';
-  text += 'Maximum number of Emoji allowed in text => ' + (tc && tc.max_emoji_count > 0 ? tc.max_emoji_count : 'deactivate') + '\n';
-
-  text += '\n🔶 Auto Silent Mode\n';
-  const as = autoSilent.rows[0];
-  text += '⚡ No auto silent mode is set.\n';
-  if (as && as.is_enabled) {
-    text += '⚡ Auto silent mode: Enabled (' + as.start_time + ' - ' + as.end_time + ', TZ: ' + as.time_zone + ')\n';
-  }
-
-  text += '\n🔶 Time Zone\n';
-  text += 'time zone: ' + (s ? s.timezone : 'UTC') + '\n';
-  const now = new Date();
-  try {
-    const tzIntl = new Intl.DateTimeFormat('en-US', { timeZone: s ? s.timezone : 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    text += 'Current hour: ' + tzIntl.format(now) + '\n';
-  } catch (e) {
-    text += 'Current hour: ' + now.toISOString() + '\n';
-  }
-
-  text += '\n🔶 Flood Detection\n';
-  text += '⚡ Flood limit: ' + (s ? s.flood_limit : 0) + ' (0 = disabled)\n';
-
-  text += '\n🔶 Group Info\n';
-  text += 'Group name: ' + (ctx.chat.title || 'Unknown') + '\n';
-  text += 'Group ID: ' + ctx.chat.id + '\n';
-  text += 'Auto-delete time: ' + (s && s.auto_delete_seconds > 0 ? s.auto_delete_seconds + ' seconds' : 'Not configured') + '\n';
-
-  text += '\n⚡ This group is protected by (@GrandEthioTechsBot)\n';
-  text += 'Permissions:\n';
-  if (perms) {
-    const permMap = {
-      can_manage_chat: 'can_manage_chat',
-      can_change_info: 'can_change_info',
-      can_delete_messages: 'can_delete_messages',
-      can_invite_users: 'can_invite_users',
-      can_restrict_members: 'can_restrict_members',
-      can_pin_messages: 'can_pin_messages',
-      can_manage_video_chats: 'can_manage_video_chats',
-      can_post_stories: 'can_post_stories',
-      can_edit_stories: 'can_edit_stories',
-      can_delete_stories: 'can_delete_stories'
-    };
-    Object.entries(permMap).forEach(([key, label]) => {
-      text += label + ': ' + (perms[key] ? '✅' : '✖️') + '\n';
+    let text = 'GroupBooster\nat your service! Welcome to your group control center, select:\n\n';
+    text += 'Group : test\nCredit 24 days \\ Group ID -1005683119104\n\n';
+    await ctx.reply(text, {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔙 Back', callback_data: 'menu_main' }, { text: 'Next ➡️', callback_data: 'menu_next' }],
+          [{ text: '👑 Get the pro version 👑', callback_data: 'menu_pro' }],
+          [{ text: '✌️ Group settings ✌️', callback_data: 'menu_settings' }, { text: '📋 Events 📋', callback_data: 'menu_events' }],
+          [{ text: '🔒 Locks 🔒', callback_data: 'menu_locks' }, { text: '✂️ Filters ✂️', callback_data: 'menu_filters' }],
+          [{ text: '📐 Justs 📐', callback_data: 'menu_justs' }],
+          [{ text: '📋 List of administrators 📋', callback_data: 'menu_admins' }, { text: '📋 List of free users 📋', callback_data: 'menu_freeusers' }],
+          [{ text: '🌂 Smart answers 🌂', callback_data: 'menu_smartanswers' }, { text: '🔄 Repetitive messages 🔄', callback_data: 'menu_repetitive' }],
+          [{ text: '📌 Auto pin 📌', callback_data: 'menu_autopin' }],
+          [{ text: '⚡ Silence mode Settings ⚡', callback_data: 'menu_silence' }, { text: '🤖 I\'m not a robot 🤖', callback_data: 'menu_captcha' }],
+          [{ text: '🤖 What to do with the robot adder? 🤖', callback_data: 'menu_adder' }],
+          [{ text: '⚡ MemberBooster ⚡', callback_data: 'menu_booster' }],
+          [{ text: '💎 Instructions guide 💎', callback_data: 'menu_instructions' }],
+          [{ text: '🔙 Back', callback_data: 'menu_main' }]
+        ]
+      }
     });
-  } else {
-    text += 'Permissions: Unable to fetch bot permissions.\n';
-  }
-
-  text += '\n🌱\n';
-  await ctx.reply(text);
-});
-
-// ============================================================================
-// /define - Add or view group definitions
-// ============================================================================
-
-bot.command('define', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const word = args[0];
-  const def = args.slice(1).join(' ');
-  if (!word) { await ctx.reply('Usage: /define <group_id> <word> <description>\nExample: /define -1001234567 hello greeting'); return; }
-  if (!def) {
-    const d = await getDefinition(g.id, word);
-    if (d) await ctx.reply('Definition of "' + word + '":\n' + d.definition + '\nGroup: ' + g.title);
-    else await ctx.reply('No definition found for "' + word + '".');
-  } else {
-    await addDefinition(g.id, word, def);
-    await ctx.reply('✅ Definition added: "' + word + '" = "' + def + '"\nGroup: ' + g.title);
-    await logActivity(g.id, ctx.from.id, 'add_definition', 'Added: ' + word + ' in ' + g.title);
   }
 });
 
-bot.command('undefine', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const word = args[0];
-  if (!word) { await ctx.reply('Usage: /undefine <group_id> <word>\nExample: /undefine -1001234567 hello'); return; }
-  await removeDefinition(g.id, word);
-  await ctx.reply('✖️ Definition removed: ' + word + '\nGroup: ' + g.title);
-  await logActivity(g.id, ctx.from.id, 'remove_definition', 'Removed: ' + word + ' in ' + g.title);
-});
-
-bot.command('defines', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  const definitions = await getDefinitions(g.id);
-  let text = '📚 Group Definitions\n\n';
-  if (definitions.length === 0) text += 'No definitions configured.';
-  else {
-    definitions.forEach((d, i) => { text += (i + 1) + '. ' + d.word + ' = ' + d.definition + '\n'; });
-  }
-  await ctx.reply(text);
-});
-
 // ============================================================================
-// /timezone - Set group timezone
+// Callback Query Handler
 // ============================================================================
 
-bot.command('timezone', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const tz = args[0];
-  if (!tz) {
-    const s = await getGroupSettings(g.id);
-    await ctx.reply('Current timezone: ' + (s ? s.timezone : 'UTC') + '\nGroup: ' + g.title);
+bot.on('callback_query', async (ctx) => {
+  const data = ctx.update.callback_query.data;
+  const userId = ctx.update.callback_query.from.id;
+
+  // Main menu
+  if (data === 'menu_main') {
+    const adminGroups = await getUserAdminGroups(userId);
+    if (adminGroups.length === 0) {
+      await ctx.editMessageText('Welcome to Grand Ethio Techs Bot!\n\nYou are not an admin of any groups yet.');
+      return;
+    }
+    await ctx.editMessageText('GroupBooster\nat your service! Welcome to your group control center, select:\n\nGroup : test\nCredit 24 days \\ Group ID -1005683119104', {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔙 Back', callback_data: 'menu_main' }, { text: 'Next ➡️', callback_data: 'menu_next' }],
+          [{ text: '👑 Get the pro version 👑', callback_data: 'menu_pro' }],
+          [{ text: '✌️ Group settings ✌️', callback_data: 'menu_settings' }, { text: '📋 Events 📋', callback_data: 'menu_events' }],
+          [{ text: '🔒 Locks 🔒', callback_data: 'menu_locks' }, { text: '✂️ Filters ✂️', callback_data: 'menu_filters' }],
+          [{ text: '📐 Justs 📐', callback_data: 'menu_justs' }],
+          [{ text: '📋 List of administrators 📋', callback_data: 'menu_admins' }, { text: '📋 List of free users 📋', callback_data: 'menu_freeusers' }],
+          [{ text: '🌂 Smart answers 🌂', callback_data: 'menu_smartanswers' }, { text: '🔄 Repetitive messages 🔄', callback_data: 'menu_repetitive' }],
+          [{ text: '📌 Auto pin 📌', callback_data: 'menu_autopin' }],
+          [{ text: '⚡ Silence mode Settings ⚡', callback_data: 'menu_silence' }, { text: '🤖 I\'m not a robot 🤖', callback_data: 'menu_captcha' }],
+          [{ text: '🤖 What to do with the robot adder? 🤖', callback_data: 'menu_adder' }],
+          [{ text: '⚡ MemberBooster ⚡', callback_data: 'menu_booster' }],
+          [{ text: '💎 Instructions guide 💎', callback_data: 'menu_instructions' }],
+          [{ text: '🔙 Back', callback_data: 'menu_main' }]
+        ]
+      }
+    });
     return;
   }
-  await pool.query('UPDATE group_settings SET timezone = $2, updated_at = CURRENT_TIMESTAMP WHERE group_id = $1', [g.id, tz]);
-  await ctx.reply('✅ Timezone set to: ' + tz + '\nGroup: ' + g.title);
-  await logActivity(g.id, ctx.from.id, 'set_timezone', 'Timezone: ' + tz + ' in ' + g.title);
-});
 
-// ============================================================================
-// /unsilent - Disable silent mode
-// ============================================================================
-
-bot.command('unsilent', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  await setSilentMode(g.id, false);
-  await ctx.reply('🔊 Silent mode deactivated\nGroup: ' + g.title);
-  await logActivity(g.id, ctx.from.id, 'unsilent', 'Silent mode deactivated in ' + g.title);
-});
-
-// ============================================================================
-// /lock all / /unlock all - Bulk lock management
-// ============================================================================
-
-bot.command('lockall', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  const types = [
-    'voice','audio','image','film','file','contact','game','location','sticker',
-    'gif','forward','link','site','at','poll','inline_button','bot_command'
-  ];
-  for (const t of types) {
-    await setLock(g.id, t, true);
+  // Group selection for DM commands
+  if (data.startsWith('selectgroup:')) {
+    const telegramId = parseInt(data.split(':')[1], 10);
+    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
+    if (r.rows.length === 0) {
+      await ctx.editMessageText('❌ Group not found.');
+      return;
+    }
+    const g = r.rows[0];
+    ctx.session = ctx.session || {};
+    ctx.session.selectedGroup = g;
+    await ctx.editMessageText('Selected group: ' + g.title + ' (' + g.telegram_id + ')\n\nUse the menu below to configure:', {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔒 Locks', callback_data: 'menu_locks:' + g.telegram_id }],
+          [{ text: '✂️ Filters', callback_data: 'menu_filters:' + g.telegram_id }],
+          [{ text: '⚡ Silence mode', callback_data: 'menu_silence:' + g.telegram_id }],
+          [{ text: '📋 List of administrators', callback_data: 'menu_admins:' + g.telegram_id }],
+          [{ text: '🌂 Smart answers', callback_data: 'menu_smartanswers:' + g.telegram_id }],
+          [{ text: '🔄 Repetitive messages', callback_data: 'menu_repetitive:' + g.telegram_id }],
+          [{ text: '📌 Auto pin', callback_data: 'menu_autopin:' + g.telegram_id }],
+          [{ text: '🔙 Back', callback_data: 'menu_main' }]
+        ]
+      }
+    });
+    return;
   }
-  await ctx.reply('✅ All locks enabled (except admin-critical types)\nGroup: ' + g.title);
-  await logActivity(g.id, ctx.from.id, 'lock_all', 'Locked all types in ' + g.title);
+
+  await ctx.answerCbQuery();
 });
 
-bot.command('unlockall', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  const types = [
-    'voice','audio','image','film','file','contact','game','location','sticker',
-    'gif','forward','link','site','at','poll','inline_button','bot_command'
-  ];
-  for (const t of types) {
-    await setLock(g.id, t, false);
-  }
-  await ctx.reply('✖️ All locks disabled\nGroup: ' + g.title);
-  await logActivity(g.id, ctx.from.id, 'unlock_all', 'Unlocked all types in ' + g.title);
-});
+// ============================================================================
+// Rate Limiter
+// ============================================================================
 
 const rateLimitMap = new Map();
 function checkRateLimit(uid, max = 20, windowMs = 60000) {
@@ -1028,7 +555,7 @@ function checkRateLimit(uid, max = 20, windowMs = 60000) {
 }
 
 // ============================================================================
-// MESSAGE HANDLERS
+// Message Handlers
 // ============================================================================
 
 bot.on('new_chat_members', async (ctx) => {
@@ -1093,7 +620,6 @@ bot.on('left_chat_member', async (ctx) => {
   try {
     if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
     await ensureGroup(ctx.chat);
-    const g = await getGroupByTelegramId ? await getGroupByTelegramId(ctx.chat.id) : null;
     const leftMember = ctx.message.left_chat_member;
     if (leftMember && !leftMember.is_bot) {
       const g2 = await ensureGroup(ctx.chat);
@@ -1192,8 +718,7 @@ bot.on('text', async (ctx) => {
       const repTimes = rateLimitMap.get(repKey);
       const nowMs2 = Date.now();
       const recentRep = repTimes.filter(t => nowMs2 - t < (repSettings.time_window_seconds || 60) * 1000);
-      const sameMsgCount = recentRep.filter(t => true).length; // count all in window
-      if (sameMsgCount >= (repSettings.message_limit || 5)) {
+      if (recentRep.length >= (repSettings.message_limit || 5)) {
         try { await ctx.deleteMessage(); } catch (e) {}
         await logActivity(g.id, ctx.from.id, 'repetitive', 'Deleted repetitive message');
         return;
@@ -1229,6 +754,8 @@ bot.on('text', async (ctx) => {
     }
     if (ctx.message.poll && checkLock('poll')) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_poll', 'Deleted poll'); return; }
     if (ctx.message.reply_markup && ctx.message.reply_markup.inline_keyboard && checkLock('inline_button')) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_inline_button', 'Deleted inline button'); return; }
+
+    // Text control limits
     const tc = await getTextControl(g.id);
     if (tc && ctx.message.text) {
       const text = ctx.message.text;
@@ -1240,6 +767,8 @@ bot.on('text', async (ctx) => {
       const ec = (text.match(/\p{Emoji}/gu) || []).length;
       if (tc.max_emoji_count > 0 && ec > tc.max_emoji_count) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_max_emoji', 'Deleted max emoji'); return; }
     }
+
+    // Filter check
     if (ctx.message.text) {
       const filters = await getFilters(g.id);
       for (const f of filters) {
@@ -1250,6 +779,8 @@ bot.on('text', async (ctx) => {
         }
       }
     }
+
+    // Smart answer check
     if (ctx.message.text) {
       const answers = await getSmartAnswers(g.id);
       for (const a of answers) {
@@ -1259,6 +790,7 @@ bot.on('text', async (ctx) => {
         }
       }
     }
+
     const complete = await isVerificationComplete(g.id, ctx.from.id);
     if (!complete) {
       try { await ctx.deleteMessage(); } catch (e) {}
@@ -1274,133 +806,33 @@ bot.on('text', async (ctx) => {
 });
 
 // ============================================================================
-// /exception - Add timed exception for a user
+// /settarget - Set direct addition target (group only)
 // ============================================================================
 
-bot.command('exception', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const uid = parseInt(args[0], 10);
-  const type = args[1];
-  const minutes = parseInt(args[2], 10);
-  if (!uid || !type || !minutes) {
-    await ctx.reply('Usage: /exception <group_id> <user_id> <type> <minutes>\nExample: /exception -1001234567 123456789 link 60');
-    return;
-  }
-  const expiresAt = new Date(Date.now() + minutes * 60000).toISOString();
-  await addException(g.id, uid, type, expiresAt);
-  await ctx.reply('✅ Exception added for user ' + uid + ' on ' + type + ' for ' + minutes + ' minutes\nGroup: ' + g.title);
-  await logActivity(g.id, ctx.from.id, 'add_exception', 'Exception for ' + uid + ' on ' + type + ' in ' + g.title);
+bot.command('settarget', async (ctx) => {
+  if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
+  const isAdmin = await isAdminCheck(ctx.from.id, ctx.chat.id);
+  if (!isAdmin && !isSuperAdmin(ctx.from.id)) { await ctx.reply('Admins only.'); return; }
+  const args = ctx.message.text.trim().split(/\s+/).slice(1);
+  const target = parseInt(args[0], 10);
+  if (!target || target < 1) { await ctx.reply('Invalid target number.'); return; }
+  const g = await ensureGroup(ctx.chat);
+  await setTargetAdditions(g.id, target);
+  await ctx.reply('Direct addition target set to ' + target + ' for this group.');
+  await logActivity(g.id, ctx.from.id, 'set_target', 'Target set to ' + target);
 });
 
 // ============================================================================
-// /unexception - Remove timed exception
+// Error Handler
 // ============================================================================
-
-bot.command('unexception', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const uid = parseInt(args[0], 10);
-  const type = args[1];
-  if (!uid || !type) {
-    await ctx.reply('Usage: /unexception <group_id> <user_id> <type>\nExample: /unexception -1001234567 123456789 link');
-    return;
-  }
-  await removeException(g.id, uid, type);
-  await ctx.reply('✖️ Exception removed for user ' + uid + ' on ' + type + '\nGroup: ' + g.title);
-  await logActivity(g.id, ctx.from.id, 'remove_exception', 'Removed exception for ' + uid + ' in ' + g.title);
-});
-
-// ============================================================================
-// /exceptions - List active exceptions
-// ============================================================================
-
-bot.command('exceptions', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  const exceptions = await getExceptions(g.id);
-  let text = '⏰ Timed Exceptions\nGroup: ' + g.title + '\n\n';
-  if (exceptions.length === 0) text += 'No active exceptions.';
-  else {
-    exceptions.forEach((e, i) => {
-      text += (i + 1) + '. User ' + e.user_telegram_id + ' - ' + e.restriction_type + ' (expires: ' + e.expires_at + ')\n';
-    });
-  }
-  await ctx.reply(text);
-});
-
-// ============================================================================
-// /repetitive - Configure repetitive message detection
-// ============================================================================
-
-bot.command('repetitive', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const action = args[0];
-  const mode = args[1] || 'copy';
-  const limit = parseInt(args[2], 10) || 5;
-  const window = parseInt(args[3], 10) || 60;
-  if (action === 'enable') {
-    await setRepetitiveSettings(g.id, true, mode, limit, window);
-    await ctx.reply('⚡ Repetitive detection enabled (mode: ' + mode + ', limit: ' + limit + ', window: ' + window + 's)\nGroup: ' + g.title);
-    await logActivity(g.id, ctx.from.id, 'enable_repetitive', 'Enabled repetitive detection in ' + g.title);
-  } else if (action === 'disable') {
-    await setRepetitiveSettings(g.id, false, mode, limit, window);
-    await ctx.reply('⚡ Repetitive detection disabled\nGroup: ' + g.title);
-    await logActivity(g.id, ctx.from.id, 'disable_repetitive', 'Disabled repetitive detection in ' + g.title);
-  } else {
-    await ctx.reply('Usage: /repetitive <group_id> enable <mode> <limit> <window>\nModes: copy, forward\nExample: /repetitive -1001234567 enable copy 5 60');
-  }
-});
-
-// ============================================================================
-// /flood - Set flood limit
-// ============================================================================
-
-bot.command('flood', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const limit = parseInt(args[0], 10);
-  if (!limit || limit < 1) {
-    await ctx.reply('Usage: /flood <group_id> <limit>\nExample: /flood -1001234567 10');
-    return;
-  }
-  await pool.query('UPDATE group_settings SET flood_limit = $2, updated_at = CURRENT_TIMESTAMP WHERE group_id = $1', [g.id, limit]);
-  await ctx.reply('⚡ Flood limit set to ' + limit + ' messages per minute\nGroup: ' + g.title);
-  await logActivity(g.id, ctx.from.id, 'set_flood', 'Flood limit: ' + limit + ' in ' + g.title);
-});
-
-// ============================================================================
-// /autodelete - Set auto-delete time
-// ============================================================================
-
-bot.command('autodelete', async (ctx) => {
-  const resolved = await resolveDMGroup(ctx, ctx.message.text.trim().split(/\s+/).slice(1));
-  if (!resolved) return;
-  const g = resolved.group;
-  let args = resolved.args;
-  const seconds = parseInt(args[0], 10);
-  if (!seconds || seconds < 0) {
-    await ctx.reply('Usage: /autodelete <group_id> <seconds>\nExample: /autodelete -1001234567 300');
-    return;
-  }
-  await pool.query('UPDATE group_settings SET auto_delete_seconds = $2, updated_at = CURRENT_TIMESTAMP WHERE group_id = $1', [g.id, seconds]);
-  await ctx.reply('⏰ Auto-delete time set to ' + seconds + ' seconds\nGroup: ' + g.title);
-  await logActivity(g.id, ctx.from.id, 'set_autodelete', 'Auto-delete: ' + seconds + ' in ' + g.title);
-});
 
 bot.catch((err, ctx) => {
   console.error('Bot error:', err.message);
 });
+
+// ============================================================================
+// Webhook Export
+// ============================================================================
 
 module.exports = async (req, res) => {
   try {
