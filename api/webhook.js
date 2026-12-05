@@ -466,12 +466,12 @@ bot.on('callback_query', async (ctx) => {
 
   console.log('CALLBACK_QUERY:', data, 'from user:', userId);
 
-  // Try to answer callback quickly to avoid "loading" state on button
-  try { await ctx.answerCbQuery(); } catch (e) { console.log('answerCbQuery error:', e.message); }
+  try {
+    await ctx.answerCbQuery();
+  } catch (e) { console.log('answerCbQuery error:', e.message); }
 
-  console.log('Processing callback:', data, 'for user:', userId);
-
-  // Main menu - show group selection first
+  try {
+    // Main menu - show group selection first
   if (data === 'menu_main' || data === 'menu_start') {
     const adminGroups = await getUserAdminGroups(userId);
     if (adminGroups.length === 0) {
@@ -818,6 +818,13 @@ bot.on('callback_query', async (ctx) => {
       reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
     });
     return;
+  }
+
+  // Unknown callback
+  await ctx.answerCbQuery('Unknown callback: ' + data);
+  } catch (e) {
+    console.log('callback handler error:', e.message);
+    try { await ctx.answerCbQuery('Error: ' + e.message); } catch (e2) {}
   }
 });
 
