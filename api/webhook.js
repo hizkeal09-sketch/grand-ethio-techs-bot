@@ -469,6 +469,8 @@ bot.on('callback_query', async (ctx) => {
   // Try to answer callback quickly to avoid "loading" state on button
   try { await ctx.answerCbQuery(); } catch (e) { console.log('answerCbQuery error:', e.message); }
 
+  console.log('Processing callback:', data, 'for user:', userId);
+
   // Main menu - show group selection first
   if (data === 'menu_main' || data === 'menu_start') {
     const adminGroups = await getUserAdminGroups(userId);
@@ -558,9 +560,14 @@ bot.on('callback_query', async (ctx) => {
     }
     if (row.length > 0) keyboard.push(row);
     keyboard.push([{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]);
-    await ctx.editMessageText(text, {
-      reply_markup: { inline_keyboard: keyboard }
-    });
+    try {
+      await ctx.editMessageText(text, {
+        reply_markup: { inline_keyboard: keyboard }
+      });
+    } catch (e) {
+      console.log('editMessageText locks error:', e.message);
+      await ctx.answerCbQuery('Error loading locks: ' + e.message);
+    }
     return;
   }
 
