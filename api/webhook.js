@@ -522,30 +522,98 @@ bot.on('callback_query', async (ctx) => {
     if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const locks = await getAllLocks(g.id);
-    let text = '🔒 Locks\nGroup: ' + g.title + '\n\n';
-    const lockTypes = [
-      'voice','audio','image','film','file','contact','game','location','sticker',
-      'gif','forward','link','site','at','welcome','user_left','join_message',
-      'add_user','bot','delete_welcome','warn','apk','poll','inline_button',
-      'bot_command','rtl','ltr','smart_protector','captcha','chat','welcome_date',
-      'hashtag','bot_sound','member_booster','emoji','emoji_counter','pre_filtered',
-      'pin_channel','new_line','flood','spoiler','nsfw','suspicious_ads',
-      'mute_warning','message_history','edit_message','booster_mute_warning',
-      'mute_unadded','story','admin','at_admin'
-    ];
     const lockMap = {};
     locks.forEach(l => { lockMap[l.lock_type] = l.is_locked; });
-    lockTypes.forEach(lt => {
+    const lockTypes = [
+      ['voice','Voice'],['audio','Audio'],['image','Image'],['film','Film'],['file','File'],
+      ['contact','Contact'],['game','Game'],['location','Location'],['sticker','Sticker'],
+      ['gif','GIF'],['forward','Forwarded'],['link','Link'],['site','Site'],['at','@ mention'],
+      ['welcome','Welcome'],['user_left','Left'],['join_message','Join'],['add_user','Add user'],
+      ['bot','Bot'],['delete_welcome','Delete welcome'],['warn','Warn'],['apk','APK'],
+      ['poll','Poll'],['inline_button','Inline button'],['bot_command','Bot command'],
+      ['rtl','RTL'],['ltr','LTR'],['smart_protector','Smart protector'],['captcha','Captcha'],
+      ['chat','Chat'],['welcome_date','Welcome date'],['hashtag','Hashtag'],
+      ['bot_sound','Bot sound'],['member_booster','MemberBooster'],['emoji','Emoji'],
+      ['emoji_counter','Emoji counter'],['pre_filtered','Pre-filtered words'],
+      ['pin_channel','Pin from channel'],['new_line','New line'],['flood','Flood'],
+      ['spoiler','Spoiler'],['nsfw','NSFW'],['suspicious_ads','Suspicious ads'],
+      ['mute_warning','Mute warning'],['message_history','Message history'],
+      ['edit_message','Edit message'],['booster_mute_warning','Booster mute warning'],
+      ['mute_unadded','Mute unadded'],['story','Story'],['admin','Admin'],
+      ['at_admin','@admin']
+    ];
+    let text = 'Below you can see the status of group (lock), you can turn them on or off by clicking on them:\n\n';
+    const keyboard = [];
+    const row = [];
+    for (const [lt, label] of lockTypes) {
       const status = lockMap[lt] ? '✅' : '✖️';
-      text += status + ' Lock ' + lt.charAt(0).toUpperCase() + lt.slice(1) + '\n';
-    });
-    text += '\nUse /lock <group_id> <type> to toggle.';
-    await ctx.editMessageText(text, {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
-        ]
+      const btnText = status + ' lock ' + lt;
+      row.push({ text: btnText, callback_data: 'toggle_lock:' + g.telegram_id + ':' + lt });
+      if (row.length === 2) {
+        keyboard.push(row);
+        row = [];
       }
+    }
+    if (row.length > 0) keyboard.push(row);
+    keyboard.push([{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]);
+    await ctx.editMessageText(text, {
+      reply_markup: { inline_keyboard: keyboard }
+    });
+    return;
+  }
+
+  // Toggle individual lock
+  if (data.startsWith('toggle_lock:')) {
+    const parts = data.split(':');
+    const telegramId = parseInt(parts[1], 10);
+    const lockType = parts[2];
+    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
+    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    const g = r.rows[0];
+    const existing = await getLock(g.id, lockType);
+    const newStatus = !existing || !existing.is_locked;
+    await setLock(g.id, lockType, newStatus);
+    await logActivity(g.id, userId, 'toggle_lock', 'Toggled ' + lockType + ' to ' + newStatus + ' in ' + g.title);
+    const status = newStatus ? '✅' : '✖️';
+    await ctx.answerCbQuery((newStatus ? 'Enabled' : 'Disabled') + ' lock: ' + lockType);
+    // Re-show locks menu
+    const locks = await getAllLocks(g.id);
+    const lockMap2 = {};
+    locks.forEach(l => { lockMap2[l.lock_type] = l.is_locked; });
+    const lockTypes2 = [
+      ['voice','Voice'],['audio','Audio'],['image','Image'],['film','Film'],['file','File'],
+      ['contact','Contact'],['game','Game'],['location','Location'],['sticker','Sticker'],
+      ['gif','GIF'],['forward','Forwarded'],['link','Link'],['site','Site'],['at','@ mention'],
+      ['welcome','Welcome'],['user_left','Left'],['join_message','Join'],['add_user','Add user'],
+      ['bot','Bot'],['delete_welcome','Delete welcome'],['warn','Warn'],['apk','APK'],
+      ['poll','Poll'],['inline_button','Inline button'],['bot_command','Bot command'],
+      ['rtl','RTL'],['ltr','LTR'],['smart_protector','Smart protector'],['captcha','Captcha'],
+      ['chat','Chat'],['welcome_date','Welcome date'],['hashtag','Hashtag'],
+      ['bot_sound','Bot sound'],['member_booster','MemberBooster'],['emoji','Emoji'],
+      ['emoji_counter','Emoji counter'],['pre_filtered','Pre-filtered words'],
+      ['pin_channel','Pin from channel'],['new_line','New line'],['flood','Flood'],
+      ['spoiler','Spoiler'],['nsfw','NSFW'],['suspicious_ads','Suspicious ads'],
+      ['mute_warning','Mute warning'],['message_history','Message history'],
+      ['edit_message','Edit message'],['booster_mute_warning','Booster mute warning'],
+      ['mute_unadded','Mute unadded'],['story','Story'],['admin','Admin'],
+      ['at_admin','@admin']
+    ];
+    let text2 = 'Below you can see the status of group (lock), you can turn them on or off by clicking on them:\n\n';
+    const keyboard2 = [];
+    const row2 = [];
+    for (const [lt, label] of lockTypes2) {
+      const status2 = lockMap2[lt] ? '✅' : '✖️';
+      const btnText2 = status2 + ' lock ' + lt;
+      row2.push({ text: btnText2, callback_data: 'toggle_lock:' + g.telegram_id + ':' + lt });
+      if (row2.length === 2) {
+        keyboard2.push(row2);
+        row2 = [];
+      }
+    }
+    if (row2.length > 0) keyboard2.push(row2);
+    keyboard2.push([{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]);
+    await ctx.editMessageText(text2, {
+      reply_markup: { inline_keyboard: keyboard2 }
     });
     return;
   }
