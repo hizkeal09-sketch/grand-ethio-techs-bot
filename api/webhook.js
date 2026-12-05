@@ -533,6 +533,236 @@ bot.on('callback_query', async (ctx) => {
     return;
   }
 
+  // Group-specific menu handlers (callback_data: menu_*:telegram_id)
+  if (data.startsWith('menu_locks:')) {
+    const telegramId = parseInt(data.split(':')[1], 10);
+    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
+    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    const g = r.rows[0];
+    const locks = await getAllLocks(g.id);
+    let text = '🔒 Locks\nGroup: ' + g.title + '\n\n';
+    const lockTypes = [
+      'voice','audio','image','film','file','contact','game','location','sticker',
+      'gif','forward','link','site','at','welcome','user_left','join_message',
+      'add_user','bot','delete_welcome','warn','apk','poll','inline_button',
+      'bot_command','rtl','ltr','smart_protector','captcha','chat','welcome_date',
+      'hashtag','bot_sound','member_booster','emoji','emoji_counter','pre_filtered',
+      'pin_channel','new_line','flood','spoiler','nsfw','suspicious_ads',
+      'mute_warning','message_history','edit_message','booster_mute_warning',
+      'mute_unadded','story','admin','at_admin'
+    ];
+    const lockMap = {};
+    locks.forEach(l => { lockMap[l.lock_type] = l.is_locked; });
+    lockTypes.forEach(lt => {
+      const status = lockMap[lt] ? '✅' : '✖️';
+      text += status + ' Lock ' + lt.charAt(0).toUpperCase() + lt.slice(1) + '\n';
+    });
+    text += '\nUse /lock <group_id> <type> to toggle.';
+    await ctx.editMessageText(text, {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+        ]
+      }
+    });
+    return;
+  }
+
+  if (data.startsWith('menu_filters:')) {
+    const telegramId = parseInt(data.split(':')[1], 10);
+    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
+    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    const g = r.rows[0];
+    const filters = await getFilters(g.id);
+    let text = '✂️ Filters\nGroup: ' + g.title + '\n\n';
+    if (filters.length === 0) text += 'No filters configured.';
+    else {
+      filters.forEach((f, i) => { text += (i + 1) + '. ' + f.filter_value + '\n'; });
+    }
+    text += '\nUse /filter <group_id> add <word> to add.';
+    await ctx.editMessageText(text, {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+        ]
+      }
+    });
+    return;
+  }
+
+  if (data.startsWith('menu_silence:')) {
+    const telegramId = parseInt(data.split(':')[1], 10);
+    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
+    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    const g = r.rows[0];
+    const silent = await getSilentMode(g.id);
+    let text = '⚡ Silence mode Settings\nGroup: ' + g.title + '\n\n';
+    text += 'Status: ' + (silent && silent.is_active ? '🔇 Active' : '🔊 Inactive') + '\n\n';
+    text += 'Use /silent <group_id> to toggle.';
+    await ctx.editMessageText(text, {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+        ]
+      }
+    });
+    return;
+  }
+
+  if (data.startsWith('menu_admins:')) {
+    const telegramId = parseInt(data.split(':')[1], 10);
+    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
+    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    const g = r.rows[0];
+    const admins = await getAdminsList(g.id);
+    let text = '📋 List of administrators\nGroup: ' + g.title + '\n\n';
+    if (admins.length === 0) text += 'No administrators configured.';
+    else {
+      admins.forEach((a, i) => { text += (i + 1) + '. User ' + a.user_telegram_id + ' (' + a.role + ')\n'; });
+    }
+    await ctx.editMessageText(text, {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+        ]
+      }
+    });
+    return;
+  }
+
+  if (data.startsWith('menu_smartanswers:')) {
+    const telegramId = parseInt(data.split(':')[1], 10);
+    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
+    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    const g = r.rows[0];
+    const answers = await getSmartAnswers(g.id);
+    let text = '🌂 Smart answers\nGroup: ' + g.title + '\n\n';
+    if (answers.length === 0) text += 'No smart answers configured.';
+    else {
+      answers.forEach((a, i) => { text += (i + 1) + '. "' + a.trigger_text + '" → "' + a.response_text + '"\n'; });
+    }
+    await ctx.editMessageText(text, {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+        ]
+      }
+    });
+    return;
+  }
+
+  if (data.startsWith('menu_repetitive:')) {
+    const telegramId = parseInt(data.split(':')[1], 10);
+    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
+    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    const g = r.rows[0];
+    const rep = await getRepetitiveSettings(g.id);
+    let text = '🔄 Repetitive messages\nGroup: ' + g.title + '\n\n';
+    text += 'Status: ' + (rep && rep.enabled ? '✅ Enabled' : '✖️ Disabled') + '\n';
+    text += 'Mode: ' + (rep ? rep.mode : 'copy') + '\n';
+    text += 'Limit: ' + (rep ? rep.message_limit : 5) + '\n';
+    text += 'Window: ' + (rep ? rep.time_window_seconds : 60) + 's\n\n';
+    text += 'Use /repetitive <group_id> enable <mode> <limit> <window>.';
+    await ctx.editMessageText(text, {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+        ]
+      }
+    });
+    return;
+  }
+
+  if (data.startsWith('menu_autopin:')) {
+    const telegramId = parseInt(data.split(':')[1], 10);
+    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
+    if (r.rows.length === 0) { await ctx.answerCbQuery('Group not found.'); return; }
+    const g = r.rows[0];
+    const pin = await getAutoPin(g.id);
+    let text = '📌 Auto pin\nGroup: ' + g.title + '\n\n';
+    text += 'Status: ' + (pin ? '✅ Enabled' : '✖️ Disabled') + '\n';
+    if (pin) text += 'Pinned message ID: ' + pin.message_id + '\n';
+    await ctx.editMessageText(text, {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+        ]
+      }
+    });
+    return;
+  }
+
+  // Non-group-specific menu handlers
+  if (data === 'menu_pro') {
+    await ctx.editMessageText('👑 Get the pro version\n\nUpgrade to unlock premium features.\n\nContact @GrandEthioTechsBot for pricing.', {
+      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    });
+    return;
+  }
+
+  if (data === 'menu_events') {
+    await ctx.editMessageText('📋 Events\n\nGroup event logs will appear here.', {
+      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    });
+    return;
+  }
+
+  if (data === 'menu_settings') {
+    await ctx.editMessageText('⚙️ Group settings\n\nSelect a group to configure settings.', {
+      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    });
+    return;
+  }
+
+  if (data === 'menu_justs') {
+    await ctx.editMessageText('📐 Justs\n\nRestriction settings will appear here.', {
+      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    });
+    return;
+  }
+
+  if (data === 'menu_freeusers') {
+    await ctx.editMessageText('📋 List of free users\n\nNo free users configured.', {
+      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    });
+    return;
+  }
+
+  if (data === 'menu_captcha') {
+    await ctx.editMessageText('🤖 I\'m not a robot\n\nCAPTCHA settings will appear here.', {
+      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    });
+    return;
+  }
+
+  if (data === 'menu_adder') {
+    await ctx.editMessageText('🤖 What to do with the robot adder?\n\nRobot adder settings will appear here.', {
+      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    });
+    return;
+  }
+
+  if (data === 'menu_booster') {
+    await ctx.editMessageText('⚡ MemberBooster\n\nMember booster settings will appear here.', {
+      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    });
+    return;
+  }
+
+  if (data === 'menu_instructions') {
+    await ctx.editMessageText('💎 Instructions guide\n\nInstructions will appear here.', {
+      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    });
+    return;
+  }
+
+  if (data === 'menu_next') {
+    await ctx.editMessageText('GroupBooster\nat your service! Page 2\n\nMore features coming soon.', {
+      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    });
+    return;
+  }
+
   await ctx.answerCbQuery();
 });
 
