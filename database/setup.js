@@ -255,6 +255,66 @@ CREATE INDEX IF NOT EXISTS idx_competition_participants_comp ON competition_part
 CREATE INDEX IF NOT EXISTS idx_group_locks_group ON group_locks(group_id);
 CREATE INDEX IF NOT EXISTS idx_filters_group ON filters(group_id);
 CREATE INDEX IF NOT EXISTS idx_smart_answers_group ON smart_answers(group_id);
+
+-- Add timezone, auto_delete_seconds, flood_limit to group_settings if not exist
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='group_settings' AND column_name='timezone') THEN
+    ALTER TABLE group_settings ADD COLUMN timezone VARCHAR(50) DEFAULT 'UTC';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='group_settings' AND column_name='auto_delete_seconds') THEN
+    ALTER TABLE group_settings ADD COLUMN auto_delete_seconds INTEGER DEFAULT 0;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='group_settings' AND column_name='flood_limit') THEN
+    ALTER TABLE group_settings ADD COLUMN flood_limit INTEGER DEFAULT 0;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='auto_silent' AND column_name='start_time') THEN
+    ALTER TABLE auto_silent ADD COLUMN start_time TIME DEFAULT '00:00';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='auto_silent' AND column_name='end_time') THEN
+    ALTER TABLE auto_silent ADD COLUMN end_time TIME DEFAULT '23:59';
+  END IF;
+END $$;
+
+-- 22. group_definitions - /define /undefine /defines
+CREATE TABLE IF NOT EXISTS group_definitions (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  word VARCHAR(255) NOT NULL,
+  definition TEXT NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(group_id, word)
+);
+
+-- 23. group_exceptions - timed exceptions for specific users
+CREATE TABLE IF NOT EXISTS group_exceptions (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  user_telegram_id BIGINT NOT NULL,
+  restriction_type VARCHAR(50) NOT NULL,
+  expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(group_id, user_telegram_id, restriction_type)
+);
+
+-- 24. group_repetitive_settings - repetitive message detection config
+CREATE TABLE IF NOT EXISTS group_repetitive_settings (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  enabled BOOLEAN DEFAULT FALSE NOT NULL,
+  mode VARCHAR(20) DEFAULT 'copy',
+  message_limit INTEGER DEFAULT 5,
+  time_window_seconds INTEGER DEFAULT 60,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(group_id)
+);
+
+-- Indexes for new tables
+CREATE INDEX IF NOT EXISTS idx_group_definitions_group ON group_definitions(group_id);
+CREATE INDEX IF NOT EXISTS idx_group_exceptions_group ON group_exceptions(group_id);
+CREATE INDEX IF NOT EXISTS idx_group_exceptions_user ON group_exceptions(user_telegram_id);
+CREATE INDEX IF NOT EXISTS idx_group_exceptions_expires ON group_exceptions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_group_repetitive_settings_group ON group_repetitive_settings(group_id);
 `;
 
 console.log('All tables created successfully.');
