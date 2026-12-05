@@ -606,7 +606,7 @@ bot.on('callback_query', async (ctx) => {
     ];
     let text2 = 'Below you can see the status of group (lock), you can turn them on or off by clicking on them:\n\n';
     const keyboard2 = [];
-    const row2 = [];
+    let row2 = [];
     for (const [lt, label] of lockTypes2) {
       const status2 = lockMap2[lt] ? '✅' : '✖️';
       const btnText2 = status2 + ' lock ' + lt;
