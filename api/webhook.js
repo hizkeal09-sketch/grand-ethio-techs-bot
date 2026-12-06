@@ -280,12 +280,415 @@ async function getVerification(gid, uid) {
 }
 
 async function isVerificationComplete(gid, uid) {
-  const v = await getVerification(gid, uid);
-  if (!v) return false;
   const s = await getGroupSettings(gid);
+  const req = await getForceAddRequirement(gid, uid, s);
+  const v = await getVerification(gid, uid);
+  let additionsDone = true;
+  if (req > 0) {
+    const count = await getAdditionCount(gid, uid);
+    additionsDone = count >= req;
+    try {
+      if (v) {
+        if (v.additions_completed !== additionsDone) await setAdditionsCompleted(gid, uid, additionsDone);
+      } else if (!additionsDone) {
+        await ensureVerification(gid, uid);
+      }
+    } catch (e) {}
+  }
   const ch = s ? s.channel_verification : false;
-  if (ch) return v.additions_completed && v.channels_subscribed;
-  return v.additions_completed;
+  if (ch) return additionsDone && !!v && v.channels_subscribed;
+  return additionsDone;
+}
+
+// ============================================================================
+// Ethio Techs Member Booster - core helpers
+// ============================================================================
+
+// Effective force-add requirement for a user: personal override, else group default.
+async function getForceAddRequirement(gid, uid, preloadedSettings) {
+  try {
+    const u = await pool.query('SELECT custom_max FROM member_booster_user_settings WHERE group_id = $1 AND user_telegram_id = $2', [gid, uid]);
+    if (u.rows.length > 0 && u.rows[0].custom_max !== null && u.rows[0].custom_max !== undefined) {
+      return parseInt(u.rows[0].custom_max, 10);
+    }
+  } catch (e) {}
+  const s = preloadedSettings || await getGroupSettings(gid);
+  return s ? s.target_additions : 5;
+}
+
+async function setUserCustomMax(gid, uid, value) {
+  await pool.query(`INSERT INTO member_booster_user_settings (group_id, user_telegram_id, custom_max, updated_at)
+    VALUES ($1,$2,$3,CURRENT_TIMESTAMP)
+    ON CONFLICT (group_id, user_telegram_id) DO UPDATE SET custom_max = $3, updated_at = CURRENT_TIMESTAMP`,
+    [gid, uid, value]);
+}
+
+async function clearUserCustomMax(gid, uid) {
+  await pool.query('DELETE FROM member_booster_user_settings WHERE group_id = $1 AND user_telegram_id = $2', [gid, uid]);
+}
+
+const groupPermsCache = new Map();
+async function getGroupTelegramId(gid) {
+  try {
+    const r = await pool.query('SELECT telegram_id FROM groups WHERE id = $1', [gid]);
+    return r.rows.length ? r.rows[0].telegram_id : null;
+  } catch (e) { return null; }
+}
+async function getGroupDefaultPermissions(gid) {
+  const tg = await getGroupTelegramId(gid);
+  if (!tg) return null;
+  const cached = groupPermsCache.get(gid);
+  if (cached && Date.now() - cached.ts < 300000) return cached.perms;
+  try {
+    const chat = await bot.telegram.getChat(tg);
+    const perms = chat.permissions || null;
+    groupPermsCache.set(gid, { perms, ts: Date.now() });
+    return perms;
+  } catch (e) { return null; }
+}
+
+// Lift restriction only if THIS bot restricted the user (verifications.restricted)
+async function liftUserRestriction(gid, uid) {
+  try {
+    const v = await getVerification(gid, uid);
+    if (!v || !v.restricted) return false;
+    const tg = await getGroupTelegramId(gid);
+    if (!tg) return false;
+    const perms = await getGroupDefaultPermissions(gid);
+    await bot.telegram.restrictChatMember(tg, uid, {
+      can_send_messages: perms ? perms.can_send_messages !== false : true,
+      can_send_media_messages: perms ? perms.can_send_media_messages !== false : true,
+      can_send_polls: perms ? perms.can_send_polls !== false : true,
+      can_send_other_messages: perms ? perms.can_send_other_messages !== false : true,
+      can_add_web_page_previews: perms ? perms.can_add_web_page_previews !== false : true,
+      can_change_info: perms ? !!perms.can_change_info : false,
+      can_invite_users: perms ? !!perms.can_invite_users : false,
+      can_pin_messages: perms ? !!perms.can_pin_messages : false
+    });
+    await pool.query('UPDATE verifications SET restricted = FALSE, updated_at = CURRENT_TIMESTAMP WHERE group_id = $1 AND user_telegram_id = $2', [gid, uid]);
+    return true;
+  } catch (e) { return false; }
+}
+
+async function restrictUserNow(gid, uid) {
+  try {
+    const tg = await getGroupTelegramId(gid);
+    if (!tg) return false;
+    await bot.telegram.restrictChatMember(tg, uid, {
+      can_send_messages: false, can_send_media_messages: false, can_send_polls: false,
+      can_send_other_messages: false, can_add_web_page_previews: false,
+      can_change_info: false, can_invite_users: false, can_pin_messages: false
+    });
+    await pool.query(`INSERT INTO verifications (group_id, user_telegram_id, restricted, created_at, updated_at)
+      VALUES ($1,$2,TRUE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+      ON CONFLICT (group_id, user_telegram_id) DO UPDATE SET restricted = TRUE, updated_at = CURRENT_TIMESTAMP`,
+      [gid, uid]);
+    return true;
+  } catch (e) { return false; }
+}
+
+async function liftAllRestricted(gid, cap = 200) {
+  const r = await pool.query('SELECT user_telegram_id FROM verifications WHERE group_id = $1 AND restricted = TRUE LIMIT $2', [gid, cap]);
+  let lifted = 0;
+  for (const row of r.rows) { if (await liftUserRestriction(gid, row.user_telegram_id)) lifted++; }
+  return { lifted, capped: r.rows.length >= cap };
+}
+
+async function liftEligibleRestrictions(gid, requirement, cap = 100) {
+  const r = await pool.query(`
+    SELECT v.user_telegram_id FROM verifications v
+    LEFT JOIN member_booster_user_settings u ON u.group_id = v.group_id AND u.user_telegram_id = v.user_telegram_id
+    LEFT JOIN (
+      SELECT inviter_telegram_id, COUNT(*) AS c FROM member_additions
+      WHERE group_id = $1 AND is_valid = TRUE GROUP BY inviter_telegram_id
+    ) m ON m.inviter_telegram_id = v.user_telegram_id
+    WHERE v.group_id = $1 AND v.restricted = TRUE
+      AND COALESCE(m.c, 0) >= CASE WHEN u.custom_max IS NOT NULL THEN u.custom_max ELSE $2 END
+    LIMIT $3`, [gid, requirement, cap]);
+  let lifted = 0;
+  for (const row of r.rows) { if (await liftUserRestriction(gid, row.user_telegram_id)) lifted++; }
+  return { lifted, capped: r.rows.length >= cap };
+}
+
+function displayUser(u) {
+  if (!u) return 'Unknown user';
+  if (u.username) return '@' + u.username;
+  const n = [u.first_name, u.last_name].filter(Boolean).join(' ').trim();
+  return n || ('User ' + u.id);
+}
+
+async function safeReply(ctx, text) {
+  try { await ctx.reply(text, { parse_mode: 'Markdown' }); return true; }
+  catch (e) {
+    try { await ctx.reply(String(text).replace(/[`*]/g, '')); return true; }
+    catch (e2) { return false; }
+  }
+}
+
+async function replyAdminOnly(ctx) {
+  try { await ctx.reply('⛔ Only group administrators can use this command.'); } catch (e) {}
+}
+
+async function getMemberBoosterGuide(gid) {
+  const mb = await getMemberBooster(gid);
+  const s = await getGroupSettings(gid);
+  const active = !!(mb && mb.is_active);
+  const val = s ? s.target_additions : 5;
+  const status = active ? '✅ Active (All)' : '❌ Inactive (All)';
+  return `〽️ *Group Ethio Techs Member Booster Status:*
+${status}
+
+🔸 *Current Settings:*
+Force Add Value: ${val}
+
+🔸 *What is Ethio Techs Member Booster?*
+
+Member Booster is a free group-growth feature that helps Telegram communities increase their membership.
+
+Using this feature, group administrators can require members to invite a specified number of new members before they can send messages.
+
+It provides an easy way for Telegram groups to grow their communities organically through member invitations.
+
+*To activate this system, send the following command in your group:*
+
+\`#start Ethio Member Booster\`
+
+🔸 *List of Commands*
+
+▫️ *Set Custom Value for Force Add*
+
+\`#add 5\` - Set the force-add requirement to 5 members.
+
+\`#max 0\` - Disable the force-add requirement.
+
+▫️ *In Response to a User's Message or by Mentioning Their Username*
+
+\`#free\` - Exempt the user from all Member Booster restrictions.
+
+\`##free\` - Remove the user's exemption.
+
+\`#zero\` - Apply the existing custom force-add setting to the user.
+
+\`##max\` - Restore the user's default group requirement.
+
+▫️ *Other Commands*
+
+\`#Ethio Techs Member Booster\` - Display the Member Booster guide.
+
+\`#top\` - Display the Top 50 users based on lifetime invitations.
+
+\`#top24\` - Display the Top 50 users based on invitations during the last 24 hours.
+
+🇪🇹 *Powered by Ethio Techs | Free for Telegram Communities*`;
+}
+
+async function getTopInviters(gid, last24) {
+  let sql = `SELECT ma.inviter_telegram_id AS uid, COUNT(*) AS cnt,
+      MAX(u.username) AS username, MAX(u.first_name) AS first_name, MAX(u.last_name) AS last_name
+    FROM member_additions ma
+    LEFT JOIN users u ON u.telegram_id = ma.inviter_telegram_id
+    WHERE ma.group_id = $1 AND ma.is_valid = TRUE
+      AND ma.inviter_telegram_id <> ma.added_member_telegram_id`;
+  if (last24) sql += " AND ma.added_at >= NOW() - INTERVAL '24 hours'";
+  sql += ' GROUP BY ma.inviter_telegram_id ORDER BY cnt DESC, ma.inviter_telegram_id ASC LIMIT 50';
+  const r = await pool.query(sql, [gid]);
+  return r.rows.map((row) => ({ ...row, cnt: parseInt(row.cnt, 10) || 0 }));
+}
+
+async function sendTop(ctx, g, last24) {
+  try {
+    const rows = await getTopInviters(g.id, last24);
+    const title = last24 ? '🏆 Top 50 - invitations in the last 24 hours' : '🏆 Top 50 - lifetime invitations';
+    let text = title + '\nGroup: ' + (g.title || 'this group') + '\n';
+    if (rows.length === 0) {
+      text += '\nNo invitation records yet.';
+    } else {
+      rows.forEach((row, i) => {
+        const name = row.username ? '@' + row.username
+          : ((row.first_name || '') + ' ' + (row.last_name || '')).trim() || ('User ' + row.uid);
+        text += '\n' + (i + 1) + '. ' + name + ' - ' + row.cnt;
+      });
+    }
+    await ctx.reply(text);
+  } catch (e) { console.log('sendTop error:', e.message); try { await ctx.reply('Could not load rankings right now.'); } catch (e2) {} }
+}
+
+async function resolveTargetUser(ctx, mentionName) {
+  const reply = ctx.message.reply_to_message;
+  if (reply && reply.from) {
+    if (reply.from.is_bot) return { error: '⚠️ You cannot target a bot. Reply to a member\'s message instead.' };
+    await upsertUser(reply.from);
+    return { user: reply.from };
+  }
+  if (mentionName) {
+    const ents = ctx.message.entities || [];
+    for (const e of ents) {
+      if (e.type === 'text_mention' && e.user && !e.user.is_bot) {
+        await upsertUser(e.user);
+        return { user: e.user };
+      }
+    }
+    const r = await pool.query('SELECT telegram_id, username, first_name, last_name FROM users WHERE LOWER(username) = LOWER($1) ORDER BY updated_at DESC LIMIT 1', [mentionName]);
+    if (r.rows.length === 0) {
+      return { error: '⚠️ Could not find @' + mentionName + ' in my records.\n\nThey must send at least one message in this group first, or reply to their message with the command instead.' };
+    }
+    const row = r.rows[0];
+    return { user: { id: row.telegram_id, username: row.username, first_name: row.first_name, last_name: row.last_name } };
+  }
+  return { error: '⚠️ Reply to the member\'s message or mention them first.\n\nExamples:\n- Reply to their message with: #free\n- Or: @username #free' };
+}
+
+async function setGroupRequirement(ctx, g, s, n) {
+  await pool.query('UPDATE group_settings SET target_additions = $2, updated_at = CURRENT_TIMESTAMP WHERE group_id = $1', [g.id, n]);
+  await pool.query(`INSERT INTO member_booster (group_id, max_add, created_at)
+    VALUES ($1,$2,CURRENT_TIMESTAMP)
+    ON CONFLICT (group_id) DO UPDATE SET max_add = $2`, [g.id, n]);
+  let lifted = 0; let capped = false;
+  if (n <= 0) {
+    await pool.query('DELETE FROM member_booster_user_settings WHERE group_id = $1', [g.id]);
+    const r = await liftAllRestricted(g.id);
+    lifted = r.lifted; capped = r.capped;
+  } else {
+    const r = await liftEligibleRestrictions(g.id, n);
+    lifted = r.lifted; capped = r.capped;
+  }
+  await logActivity(g.id, ctx.from.id, 'booster_requirement', 'Force-add requirement set to ' + n);
+  let msg;
+  if (n <= 0) {
+    msg = '✅ Force-add requirement disabled.\n\nAll members can now send messages without invitation requirements.\n\nInvitation history, exemptions and other group settings have been preserved.';
+  } else {
+    msg = '✅ Member Booster updated successfully!\n\nEvery group member is now required to invite ' + n + ' new members before sending messages.\n\nMembers who have already completed this requirement can continue messaging normally.';
+  }
+  if (lifted > 0) msg += '\n\n🔓 Messaging unlocked for ' + lifted + ' member(s) who already met the requirement' + (capped ? ' (batch limit reached, run again to unlock more)' : '') + '.';
+  try { await ctx.reply(msg); } catch (e) {}
+  return true;
+}
+
+// Returns true if the message was a Member Booster command (handled).
+async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
+  const raw = (ctx.message.text || '').trim();
+  // Plain form starts with '#', mention form starts with '@username #...'
+  if (!raw.startsWith('#') && !raw.startsWith('@')) return false;
+
+  // Activation
+  if (/^#start\s+ethio\s+member\s+booster$/i.test(raw)) {
+    if (!isStaff) { await replyAdminOnly(ctx); return true; }
+    const target = s ? s.target_additions : 5;
+    await pool.query(`INSERT INTO member_booster (group_id, is_active, max_add, created_at)
+      VALUES ($1, TRUE, $2, CURRENT_TIMESTAMP)
+      ON CONFLICT (group_id) DO UPDATE SET is_active = TRUE, max_add = $2`, [g.id, target]);
+    await logActivity(g.id, ctx.from.id, 'booster_activate', 'Member Booster activated');
+    try {
+      await ctx.reply('✅ Member Booster activated for this group!\n\nForce Add Value: ' + target + '\n\nEvery member must invite ' + target + ' new member(s) before sending messages.\n\nUse #add <number> to change it, or #max 0 to disable.');
+    } catch (e) {}
+    return true;
+  }
+
+  // Guide
+  if (/^#ethio\s+techs\s+member\s+booster$/i.test(raw)) {
+    const text = await getMemberBoosterGuide(g.id);
+    await safeReply(ctx, text);
+    return true;
+  }
+
+  // Rankings
+  if (/^#top24$/i.test(raw)) { await sendTop(ctx, g, true); return true; }
+  if (/^#top$/i.test(raw)) { await sendTop(ctx, g, false); return true; }
+
+  // mention-first form: @username #cmd [n]
+  const mMention = raw.match(/^@([A-Za-z0-9_]{4,})\s+(#{1,2})([A-Za-z0-9_]+)(?:\s+(\d{1,5}))?$/);
+  // plain form: #cmd [n]
+  const mPlain = raw.match(/^(#{1,2})([A-Za-z0-9_]+)(?:\s+(\d{1,5}))?$/);
+  if (!mMention && !mPlain) return false;
+
+  const prefix = mMention ? mMention[2] : mPlain[1];
+  const cmd = (mMention ? mMention[3] : mPlain[2]).toLowerCase();
+  const numRaw = mMention ? mMention[4] : mPlain[3];
+  const num = numRaw ? parseInt(numRaw, 10) : null;
+  const mentionName = mMention ? mMention[1] : null;
+  const isDouble = prefix.startsWith('##');
+
+  const known = ['add', 'max', 'free', 'zero'];
+  if (!known.includes(cmd)) return false;
+
+  if (!isStaff) { await replyAdminOnly(ctx); return true; }
+
+  // Group-level: #add N / #max N
+  if (cmd === 'add' || (cmd === 'max' && !isDouble)) {
+    if (num === null) {
+      try { await ctx.reply(cmd === 'add' ? 'Usage: #add <number>\nExample: #add 5' : 'Usage: #max <number>\nExample: #max 5 or #max 0 to disable'); } catch (e) {}
+      return true;
+    }
+    return await setGroupRequirement(ctx, g, s, num);
+  }
+
+  // User-target commands: #free, ##free, #zero, ##max
+  const res = await resolveTargetUser(ctx, mentionName);
+  if (res.error) { try { await ctx.reply(res.error); } catch (e) {} return true; }
+  const tu = res.user;
+  const label = displayUser(tu);
+
+  if (cmd === 'free' && !isDouble) {
+    await pool.query(`INSERT INTO exemptions (group_id, user_telegram_id, reason, exempted_by, created_at)
+      VALUES ($1,$2,'member_booster',$3,CURRENT_TIMESTAMP)
+      ON CONFLICT (group_id, user_telegram_id) DO NOTHING`, [g.id, tu.id, ctx.from.id]);
+    await liftUserRestriction(g.id, tu.id);
+    await logActivity(g.id, ctx.from.id, 'booster_free', 'Exempted user ' + tu.id);
+    try { await ctx.reply('✅ ' + label + ' is now exempt from all Member Booster restrictions in this group.'); } catch (e) {}
+    return true;
+  }
+
+  if (cmd === 'free' && isDouble) {
+    await pool.query('DELETE FROM exemptions WHERE group_id = $1 AND user_telegram_id = $2', [g.id, tu.id]);
+    await ensureVerification(g.id, tu.id);
+    const req = await getForceAddRequirement(g.id, tu.id, s);
+    const count = await getAdditionCount(g.id, tu.id);
+    const complete = req <= 0 || count >= req;
+    await setAdditionsCompleted(g.id, tu.id, complete);
+    if (!complete) await restrictUserNow(g.id, tu.id);
+    else await liftUserRestriction(g.id, tu.id);
+    await logActivity(g.id, ctx.from.id, 'booster_unfree', 'Removed exemption for user ' + tu.id);
+    try {
+      await ctx.reply('✅ ' + label + "'s exemption removed. " +
+        (complete ? 'They already meet the requirement (' + count + '/' + req + ').' : 'Group restrictions apply again (' + count + '/' + req + ').'));
+    } catch (e) {}
+    return true;
+  }
+
+  if (cmd === 'zero') {
+    const customVal = s ? s.target_additions : 5;
+    await setUserCustomMax(g.id, tu.id, customVal);
+    await ensureVerification(g.id, tu.id);
+    const count = await getAdditionCount(g.id, tu.id);
+    const complete = customVal <= 0 || count >= customVal;
+    await setAdditionsCompleted(g.id, tu.id, complete);
+    if (complete) await liftUserRestriction(g.id, tu.id);
+    else await restrictUserNow(g.id, tu.id);
+    await logActivity(g.id, ctx.from.id, 'booster_zero', 'Applied custom requirement ' + customVal + ' to user ' + tu.id);
+    try {
+      await ctx.reply('✅ Custom force-add requirement (' + customVal + ') applied to ' + label + '.\nProgress: ' + count + '/' + customVal + '.');
+    } catch (e) {}
+    return true;
+  }
+
+  if (cmd === 'max' && isDouble) {
+    await clearUserCustomMax(g.id, tu.id);
+    await ensureVerification(g.id, tu.id);
+    const req = await getForceAddRequirement(g.id, tu.id, s);
+    const count = await getAdditionCount(g.id, tu.id);
+    const complete = req <= 0 || count >= req;
+    await setAdditionsCompleted(g.id, tu.id, complete);
+    if (complete) await liftUserRestriction(g.id, tu.id);
+    else await restrictUserNow(g.id, tu.id);
+    await logActivity(g.id, ctx.from.id, 'booster_default', 'Restored default requirement for user ' + tu.id);
+    try {
+      await ctx.reply('✅ ' + label + ' restored to the group default requirement (' + req + ').\nProgress: ' + count + '/' + req + '.');
+    } catch (e) {}
+    return true;
+  }
+
+  try { await ctx.reply('Unknown Member Booster command. Try: #add, #max, #free, ##free, #zero, ##max, #top, #top24, #Ethio Techs Member Booster'); } catch (e) {}
+  return true;
 }
 
 async function getLeaderboard(gid, limit = 10) {
@@ -539,54 +942,8 @@ bot.on('callback_query', async (ctx) => {
     if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const mb = await getMemberBooster(g.id);
-    const status = mb && mb.is_active ? '✅ Active (All)' : '❌ Deactivate (All)';
-    const maxVal = mb && mb.max_add ? mb.max_add : 0;
     const toggleBtn = mb && mb.is_active ? '❌ Deactivate Member Booster' : '✅ Activate Member Booster';
-    const text = `〽️ *Group Member Booster Status:*
-${status}
-
-🔸 *Current Settings:*
-Force Add Value: ${maxVal}
-
-🔸 *What is Member Booster?*
-
-Member Booster is a free group-growth feature that helps Telegram communities increase their membership.
-
-Using this feature, group administrators can require members to invite a specified number of new members before they can send messages.
-
-It provides an easy way for Telegram groups to grow their communities organically through member invitations.
-
-*To activate this system, send the following command in your group:*
-
-\`#start Ethio Member Booster\`
-
-🔸 *List of Commands*
-
-▫️ *Set Custom Value for Force Add*
-
-\`#add 5\` - Set the force-add requirement to 5 members.
-
-\`#max 0\` - Disable the force-add requirement.
-
-▫️ *In Response to a User's Message*
-
-\`#free\` - Exempt the user from all bot restrictions.
-
-\`##free\` - Remove the user's exemption.
-
-\`#zero\` - Set a custom force-add requirement for the user.
-
-\`##max\` - Restore the user's default force-add requirement.
-
-▫️ *Other Commands*
-
-\`#Ethio Techs Member Booster\` - Display the Member Booster guide.
-
-\`#top\` - Display the Top 50 users list.
-
-\`#top24\` - Display the Top 50 users list for the past 24 hours.
-
-🌱 *Powered by Ethio Techs | Free for Telegram Communities*`;
+    const text = await getMemberBoosterGuide(g.id);
     await ctx.editMessageText(text, {
       parse_mode: 'Markdown',
       reply_markup: {
@@ -611,54 +968,8 @@ It provides an easy way for Telegram groups to grow their communities organicall
     await logActivity(g.id, userId, 'toggle_booster', 'MemberBooster ' + (newStatus ? 'activated' : 'deactivated') + ' in ' + g.title);
     // Re-show booster screen
     const mb2 = await getMemberBooster(g.id);
-    const status2 = mb2 && mb2.is_active ? '✅ Active (All)' : '❌ Deactivate (All)';
-    const maxVal2 = mb2 && mb2.max_add ? mb2.max_add : 0;
     const toggleBtn2 = mb2 && mb2.is_active ? '❌ Deactivate Member Booster' : '✅ Activate Member Booster';
-    const text2 = `〽️ *Group Member Booster Status:*
-${status2}
-
-🔸 *Current Settings:*
-Force Add Value: ${maxVal2}
-
-🔸 *What is Member Booster?*
-
-Member Booster is a free group-growth feature that helps Telegram communities increase their membership.
-
-Using this feature, group administrators can require members to invite a specified number of new members before they can send messages.
-
-It provides an easy way for Telegram groups to grow their communities organically through member invitations.
-
-*To activate this system, send the following command in your group:*
-
-\`#start Ethio Member Booster\`
-
-🔸 *List of Commands*
-
-▫️ *Set Custom Value for Force Add*
-
-\`#add 5\` - Set the force-add requirement to 5 members.
-
-\`#max 0\` - Disable the force-add requirement.
-
-▫️ *In Response to a User's Message*
-
-\`#free\` - Exempt the user from all bot restrictions.
-
-\`##free\` - Remove the user's exemption.
-
-\`#zero\` - Set a custom force-add requirement for the user.
-
-\`##max\` - Restore the user's default force-add requirement.
-
-▫️ *Other Commands*
-
-\`#Ethio Techs Member Booster\` - Display the Member Booster guide.
-
-\`#top\` - Display the Top 50 users list.
-
-\`#top24\` - Display the Top 50 users list for the past 24 hours.
-
-🌱 *Powered by Ethio Techs | Free for Telegram Communities*`;
+    const text2 = await getMemberBoosterGuide(g.id);
     await ctx.editMessageText(text2, {
       parse_mode: 'Markdown',
       reply_markup: {
@@ -1009,40 +1320,60 @@ bot.on('new_chat_members', async (ctx) => {
       const isUnattributed = isSelfJoin || isBotAdd || !adder;
       const existingVerification = await pool.query('SELECT * FROM verifications WHERE group_id = $1 AND user_telegram_id = $2', [g.id, member.id]);
       const alreadyMember = existingVerification.rows.length > 0;
+      // Never count a member who was already counted before (left and rejoined, etc.)
+      const prevAdd = await pool.query('SELECT 1 FROM member_additions WHERE group_id = $1 AND added_member_telegram_id = $2 LIMIT 1', [g.id, member.id]);
+      const previouslyCounted = prevAdd.rows.length > 0;
       let counted = false;
-      if (!isUnattributed && !alreadyMember && adder && !adder.is_bot) {
+      if (!isUnattributed && !alreadyMember && !previouslyCounted && adder && !adder.is_bot) {
         counted = await recordMemberAddition(g.id, adder.id, member.id, 'new_chat_members');
       }
       await ensureVerification(g.id, member.id);
+
+      // The new member's own requirement (personal override or group default)
+      const memberReq = await getForceAddRequirement(g.id, member.id, s);
+      const memberExempt = await isExempt(g.id, member.id);
+
+      // Progress feedback to the person who added them
       if (counted && adder && !adder.is_bot) {
         const ac = await getAdditionCount(g.id, adder.id);
-        const done = ac >= target;
+        const adderReq = await getForceAddRequirement(g.id, adder.id, s);
+        const done = adderReq <= 0 || ac >= adderReq;
         await setAdditionsCompleted(g.id, adder.id, done);
+        if (done) await liftUserRestriction(g.id, adder.id);
         try {
-          const remaining = Math.max(0, target - ac);
-          await ctx.telegram.sendMessage(adder.id, 'Great! You directly added ' + (member.first_name || 'someone') + '. Progress: ' + ac + '/' + target + '. Remaining: ' + remaining + '.');
+          const remaining = Math.max(0, adderReq - ac);
+          await ctx.telegram.sendMessage(adder.id, 'Great! You directly added ' + (member.first_name || 'someone') + '. Progress: ' + ac + '/' + adderReq + '. Remaining: ' + remaining + '.');
         } catch (e) {}
       }
-      const isExempt = await isExempt(g.id, member.id);
-      if (!isExempt) {
-        try {
-          await ctx.telegram.restrictChatMember(g.telegram_id, member.id, {
-            can_send_messages: false, can_send_media_messages: false, can_send_polls: false,
-            can_send_other_messages: false, can_add_web_page_previews: false, can_change_info: false,
-            can_invite_users: false, can_pin_messages: false
-          });
-        } catch (e) {}
-        const currentCount = await getAdditionCount(g.id, member.id);
-        const remaining = Math.max(0, target - currentCount);
-        try {
-          await ctx.telegram.sendMessage(member.id, 'Welcome ' + (member.first_name || 'there') + '! You are restricted until you directly add ' + target + ' new member(s). Progress: ' + currentCount + '/' + target + '. Remaining: ' + remaining + '.');
-        } catch (e) {}
-      } else {
+
+      if (memberExempt) {
         await setVerified(g.id, member.id, true);
         await setAdditionsCompleted(g.id, member.id, true);
         try {
           await ctx.telegram.sendMessage(member.id, 'Welcome ' + (member.first_name || 'there') + '! You are exempt from verification.');
         } catch (e) {}
+      } else if (memberReq <= 0) {
+        // Force-add requirement disabled for this member - no restriction
+        await setAdditionsCompleted(g.id, member.id, true);
+        try {
+          await ctx.telegram.sendMessage(member.id, 'Welcome ' + (member.first_name || 'there') + '! You can now send messages in this group.');
+        } catch (e) {}
+      } else {
+        const currentCount = await getAdditionCount(g.id, member.id);
+        if (currentCount >= memberReq) {
+          // Already met the requirement (e.g. rejoining member with history)
+          await setAdditionsCompleted(g.id, member.id, true);
+          try {
+            await ctx.telegram.sendMessage(member.id, 'Welcome ' + (member.first_name || 'there') + '! You already met the invitation requirement (' + currentCount + '/' + memberReq + '). You can send messages.');
+          } catch (e) {}
+        } else {
+          await restrictUserNow(g.id, member.id);
+          await setAdditionsCompleted(g.id, member.id, false);
+          const remaining = Math.max(0, memberReq - currentCount);
+          try {
+            await ctx.telegram.sendMessage(member.id, 'Welcome ' + (member.first_name || 'there') + '! You are restricted until you directly add ' + memberReq + ' new member(s). Progress: ' + currentCount + '/' + memberReq + '. Remaining: ' + remaining + '.');
+          } catch (e) {}
+        }
       }
       await logActivity(g.id, adder ? adder.id : null, 'new_member_join', 'New member ' + member.id + ' joined, counted=' + counted);
     }
@@ -1078,7 +1409,15 @@ bot.on('text', async (ctx) => {
     const s = await getGroupSettings(g.id);
     const now = new Date();
     const isAdmin = await isAdminCheck(ctx.from.id, g.telegram_id);
-    if (isAdmin || isSuperAdmin(ctx.from.id)) return;
+    const isSuper = isSuperAdmin(ctx.from.id);
+
+    // Ethio Techs Member Booster commands (admin ops checked inside)
+    if (ctx.message.text && /^[#@]/.test(ctx.message.text.trim())) {
+      const handled = await handleMemberBoosterCommand(ctx, g, s, isAdmin || isSuper);
+      if (handled) return;
+    }
+
+    if (isAdmin || isSuper) return;
     const isExempt = await isExempt(g.id, ctx.from.id);
     if (isExempt) return;
 
@@ -1237,7 +1576,7 @@ bot.on('text', async (ctx) => {
     const complete = await isVerificationComplete(g.id, ctx.from.id);
     if (!complete) {
       try { await ctx.deleteMessage(); } catch (e) {}
-      const target = s ? s.target_additions : 5;
+      const target = await getForceAddRequirement(g.id, ctx.from.id, s);
       const current = await getAdditionCount(g.id, ctx.from.id);
       try {
         await ctx.telegram.sendMessage(ctx.from.id, 'Verification required. Additions: ' + current + '/' + target + '. Please directly add new members to this group.');
@@ -1288,4 +1627,18 @@ module.exports = async (req, res) => {
     console.error('Webhook error:', err.message);
     res.status(500).send('Error: ' + err.message);
   }
+};
+
+// Test-only hooks (used by test/booster_test.js, never exposed over HTTP)
+module.exports._test = {
+  handleMemberBoosterCommand,
+  getMemberBoosterGuide,
+  getForceAddRequirement,
+  setUserCustomMax,
+  clearUserCustomMax,
+  getTopInviters,
+  isVerificationComplete,
+  recordMemberAddition,
+  getAdditionCount,
+  pool
 };

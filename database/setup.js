@@ -334,6 +334,28 @@ CREATE TABLE IF NOT EXISTS member_booster (
   UNIQUE(group_id)
 );
 
+-- 26. member_booster_user_settings - per-user custom force-add requirement
+CREATE TABLE IF NOT EXISTS member_booster_user_settings (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  user_telegram_id BIGINT NOT NULL,
+  custom_max INTEGER,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(group_id, user_telegram_id)
+);
+
+-- Track which members the bot has restricted (for safe lifting)
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='verifications' AND column_name='restricted') THEN
+    ALTER TABLE verifications ADD COLUMN restricted BOOLEAN DEFAULT FALSE;
+  END IF;
+END $$;
+
+-- Index for 24h ranking queries
+CREATE INDEX IF NOT EXISTS idx_member_additions_added_at ON member_additions(added_at);
+CREATE INDEX IF NOT EXISTS idx_member_booster_user_settings_group ON member_booster_user_settings(group_id);
+
 -- Indexes for new tables
 CREATE INDEX IF NOT EXISTS idx_group_definitions_group ON group_definitions(group_id);
 CREATE INDEX IF NOT EXISTS idx_group_exceptions_group ON group_exceptions(group_id);
