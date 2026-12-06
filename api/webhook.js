@@ -1273,6 +1273,18 @@ bot.on('callback_query', async (ctx) => {
 // ============================================================================
 
 const rateLimitMap = new Map();
+
+// Member Booster notification cooldown: 30 seconds per user per group
+const boosterNotifyCooldown = new Map();
+function boosterNotifyAllowed(gid, uid, cooldownMs = 30000) {
+  const key = gid + ':' + uid;
+  const now = Date.now();
+  const last = boosterNotifyCooldown.get(key);
+  if (last !== undefined && now - last < cooldownMs) return false;
+  boosterNotifyCooldown.set(key, now);
+  return true;
+}
+
 function checkRateLimit(uid, max = 20, windowMs = 60000) {
   const now = Date.now();
   const key = String(uid);
@@ -1575,13 +1587,32 @@ bot.on('text', async (ctx) => {
 
     const complete = await isVerificationComplete(g.id, ctx.from.id);
     if (!complete) {
-      try { await ctx.deleteMessage(); } catch (e) {}
+      const mb = await getMemberBooster(g.id);
       const target = await getForceAddRequirement(g.id, ctx.from.id, s);
-      const current = await getAdditionCount(g.id, ctx.from.id);
-      try {
-        await ctx.telegram.sendMessage(ctx.from.id, 'Verification required. Additions: ' + current + '/' + target + '. Please directly add new members to this group.');
-      } catch (e) {
-        try { await ctx.reply('Verification required. Additions: ' + current + '/' + target + '.'); } catch (e2) {}
+      // Only enforce Member Booster restriction when booster is active and requirement > 0
+      if (mb && mb.is_active && target > 0) {
+        try { await ctx.deleteMessage(); } catch (e) {}
+        const current = await getAdditionCount(g.id, ctx.from.id);
+        const remain = Math.max(0, target - current);
+        const first = ctx.from.first_name || '';
+        const last = ctx.from.last_name || '';
+        const displayName = (first + ' ' + last).trim() || ('User ' + ctx.from.id);
+        const notification = '👋 Hello, ' + displayName + '!\n\n'
+          + 'To start sending messages in this group, please invite ' + remain + ' more new members to join our community.\n\n'
+          + '📊 Your invitation progress: ' + current + '/' + target + '\n\n'
+          + '🇪🇹 Help our community grow! Once you complete the invitation requirement, you can start chatting freely.';
+        // Send notification to the group with per-user-per-group cooldown (30s)
+        if (boosterNotifyAllowed(g.id, ctx.from.id)) {
+          try {
+            await ctx.reply(notification);
+          } catch (e) {
+            try { await ctx.telegram.sendMessage(g.telegram_id, notification); } catch (e2) {}
+          }
+        }
+        // Also send a DM so the user always receives it
+        try {
+          await ctx.telegram.sendMessage(ctx.from.id, notification);
+        } catch (e) {}
       }
     }
   } catch (err) { console.error('text handler error:', err.message); }
@@ -1640,5 +1671,9 @@ module.exports._test = {
   isVerificationComplete,
   recordMemberAddition,
   getAdditionCount,
+  getMemberBooster,
+  boosterNotifyAllowed,
+  boosterNotifyCooldown,
+  isAdminCheck,
   pool
 };

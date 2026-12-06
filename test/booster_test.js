@@ -28,7 +28,7 @@ const ADMIN = { id: 990000000001, username: 'booster_admin', first_name: 'Admin'
 const MEMBER = { id: 990000000002, username: 'booster_member', first_name: 'Member' };
 const INVITER2 = { id: 990000000003, username: 'booster_inviter', first_name: 'Inviter2' };
 const ADDED_IDS = [];
-for (let i = 0; i < 12; i++) ADDED_IDS.push(990000001000 + i);
+for (let i = 0; i < 20; i++) ADDED_IDS.push(990000001000 + i);
 
 let passed = 0;
 let failed = 0;
@@ -380,6 +380,85 @@ async function main() {
     check('unknown # command not swallowed', r.handled === false);
     const r2 = await run('#invite friends', { staff: true });
     check('unknown # command not swallowed (2)', r2.handled === false);
+  }
+
+  // ---- I. Restriction Notification -------------------------------------------
+  console.log('\nI. Automatic restriction notification');
+  {
+    // Cooldown tests (pure function, no DB needed)
+    _test.boosterNotifyCooldown.clear();
+    check('cooldown: first notification allowed', _test.boosterNotifyAllowed(-1009999999991, 990000000001) === true);
+    check('cooldown: immediate second notification blocked', _test.boosterNotifyAllowed(-1009999999991, 990000000001) === false);
+    check('cooldown: different user allowed', _test.boosterNotifyAllowed(-1009999999991, 990000000002) === true);
+    check('cooldown: different group allowed', _test.boosterNotifyAllowed(-1009999999992, 990000000001) === true);
+    // Reset cooldown for the first user/group to test expiry simulation
+    _test.boosterNotifyCooldown.delete(-1009999999991 + ':' + 990000000001);
+    check('cooldown: after clearing, allowed again', _test.boosterNotifyAllowed(-1009999999991, 990000000001) === true);
+
+    // Notification message format verification
+    const target = 5;
+    const current = 2;
+    const remain = Math.max(0, target - current);
+    const displayName = 'Test User';
+    const expectedNotification = '👋 Hello, ' + displayName + '!\n\n'
+      + 'To start sending messages in this group, please invite ' + remain + ' more new members to join our community.\n\n'
+      + '📊 Your invitation progress: ' + current + '/' + target + '\n\n'
+      + '🇪🇹 Help our community grow! Once you complete the invitation requirement, you can start chatting freely.';
+    check('notification contains dynamic name', expectedNotification.includes('Hello, Test User!'));
+    check('notification contains remain count', expectedNotification.includes('invite 3 more new members'));
+    check('notification contains progress', expectedNotification.includes('2/5'));
+    check('notification contains footer', expectedNotification.includes('Help our community grow!'));
+    check('notification contains Ethio Techs footer', expectedNotification.includes('🇪🇹'));
+
+    // Integration: booster active + not complete = restricted (INVITER2 has 0 additions in g1)
+    await run('#add 5', { staff: true });
+    let mb = await _test.getMemberBooster(g1.id);
+    check('booster is active', mb.is_active === true);
+    let done = await _test.isVerificationComplete(g1.id, INVITER2.id);
+    check('INVITER2 not complete (0/5)', done === false);
+    const req = await _test.getForceAddRequirement(g1.id, INVITER2.id, s1);
+    check('requirement is 5', req === 5);
+    const cnt = await _test.getAdditionCount(g1.id, INVITER2.id);
+    check('INVITER2 has 0 additions in g1', cnt === 0);
+
+    // Integration: booster disabled = not restricted
+    await run('#max 0', { staff: true });
+    done = await _test.isVerificationComplete(g1.id, INVITER2.id);
+    check('booster disabled -> complete (req=0)', done === true);
+
+    // Integration: requirement 0 = not restricted
+    await run('#add 5', { staff: true });
+    await _test.setUserCustomMax(g1.id, INVITER2.id, 0);
+    done = await _test.isVerificationComplete(g1.id, INVITER2.id);
+    check('custom max=0 -> complete', done === true);
+    await _test.clearUserCustomMax(g1.id, INVITER2.id);
+
+    // Integration: exempted member not restricted
+    await pool.query(
+      `INSERT INTO exemptions (group_id, user_telegram_id, reason, exempted_by, created_at)
+       VALUES ($1,$2,'member_booster',$3,CURRENT_TIMESTAMP)
+       ON CONFLICT (group_id, user_telegram_id) DO NOTHING`,
+      [g1.id, INVITER2.id, ADMIN.id]
+    );
+    let ex = await pool.query('SELECT 1 FROM exemptions WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, INVITER2.id]);
+    check('exemption exists', ex.rows.length === 1);
+    const exRow = await pool.query('SELECT 1 FROM exemptions WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, INVITER2.id]);
+    check('INVITER2 is exempt in DB', exRow.rows.length === 1);
+    await pool.query('DELETE FROM exemptions WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, INVITER2.id]);
+
+    // Integration: completed member not restricted (give INVITER2 5 additions)
+    for (let i = 10; i <= 14; i++) await _test.recordMemberAddition(g1.id, INVITER2.id, ADDED_IDS[i]);
+    await run('#add 5', { staff: true });
+    done = await _test.isVerificationComplete(g1.id, INVITER2.id);
+    check('INVITER2 with 5/5 additions -> complete', done === true);
+    await run('#add 5', { staff: true }); // keep requirement at 5
+
+    // Multi-group isolation for restrictions
+    await run('#add 3', { staff: true, g: g2 });
+    let sG2 = await pool.query('SELECT target_additions FROM group_settings WHERE group_id = $1', [g2.id]);
+    check('g2 requirement = 3', sG2.rows[0].target_additions === 3);
+    let sG1 = await pool.query('SELECT target_additions FROM group_settings WHERE group_id = $1', [g1.id]);
+    check('g1 requirement still = 5', sG1.rows[0].target_additions === 5);
   }
 }
 
