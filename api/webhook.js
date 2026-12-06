@@ -764,22 +764,11 @@ test123  -  MemberBooster test command
     const lockMap = {};
     locks.forEach(l => { lockMap[l.lock_type] = l.is_locked; });
     const lockTypes = [
-      ['voice','Voice'],['audio','Audio'],['image','Image'],['film','Film'],['file','File'],
-      ['contact','Contact'],['game','Game'],['location','Location'],['sticker','Sticker'],
-      ['gif','GIF'],['forward','Forwarded'],['link','Link'],['site','Site'],['at','@ mention'],
-      ['welcome','Welcome'],['user_left','Left'],['join_message','Join'],['add_user','Add user'],
-      ['bot','Bot'],['delete_welcome','Delete welcome'],['warn','Warn'],['apk','APK'],
-      ['poll','Poll'],['inline_button','Inline button'],['bot_command','Bot command'],
-      ['rtl','RTL'],['ltr','LTR'],['smart_protector','Smart protector'],['captcha','Captcha'],
-      ['chat','Chat'],['welcome_date','Welcome date'],['hashtag','Hashtag'],
-      ['bot_sound','Bot sound'],['member_booster','MemberBooster'],['emoji','Emoji'],
-      ['emoji_counter','Emoji counter'],['pre_filtered','Pre-filtered words'],
-      ['pin_channel','Pin from channel'],['new_line','New line'],['flood','Flood'],
-      ['spoiler','Spoiler'],['nsfw','NSFW'],['suspicious_ads','Suspicious ads'],
-      ['mute_warning','Mute warning'],['message_history','Message history'],
-      ['edit_message','Edit message'],['booster_mute_warning','Booster mute warning'],
-      ['mute_unadded','Mute unadded'],['story','Story'],['admin','Admin'],
-      ['at_admin','@admin']
+      ['file','File'],['contact','Contact'],['game','Game'],['location','Location'],
+      ['sticker','Sticker'],['gif','GIF'],['forward','Forwarded'],['link','Link'],
+      ['site','Site'],['at','@ mention'],['welcome','Welcome'],['user_left','User left message'],
+      ['join_message','Join message'],['add_user','Add user message'],['bot','Bot'],
+      ['poll','Poll'],['rtl','Right to left languages']
     ];
     let text = 'Below you can see the status of group (lock), you can turn them on or off by clicking on them:\n\n';
     const keyboard = [];
@@ -823,22 +812,11 @@ test123  -  MemberBooster test command
     const lockMap2 = {};
     locks.forEach(l => { lockMap2[l.lock_type] = l.is_locked; });
     const lockTypes2 = [
-      ['voice','Voice'],['audio','Audio'],['image','Image'],['film','Film'],['file','File'],
-      ['contact','Contact'],['game','Game'],['location','Location'],['sticker','Sticker'],
-      ['gif','GIF'],['forward','Forwarded'],['link','Link'],['site','Site'],['at','@ mention'],
-      ['welcome','Welcome'],['user_left','Left'],['join_message','Join'],['add_user','Add user'],
-      ['bot','Bot'],['delete_welcome','Delete welcome'],['warn','Warn'],['apk','APK'],
-      ['poll','Poll'],['inline_button','Inline button'],['bot_command','Bot command'],
-      ['rtl','RTL'],['ltr','LTR'],['smart_protector','Smart protector'],['captcha','Captcha'],
-      ['chat','Chat'],['welcome_date','Welcome date'],['hashtag','Hashtag'],
-      ['bot_sound','Bot sound'],['member_booster','MemberBooster'],['emoji','Emoji'],
-      ['emoji_counter','Emoji counter'],['pre_filtered','Pre-filtered words'],
-      ['pin_channel','Pin from channel'],['new_line','New line'],['flood','Flood'],
-      ['spoiler','Spoiler'],['nsfw','NSFW'],['suspicious_ads','Suspicious ads'],
-      ['mute_warning','Mute warning'],['message_history','Message history'],
-      ['edit_message','Edit message'],['booster_mute_warning','Booster mute warning'],
-      ['mute_unadded','Mute unadded'],['story','Story'],['admin','Admin'],
-      ['at_admin','@admin']
+      ['file','File'],['contact','Contact'],['game','Game'],['location','Location'],
+      ['sticker','Sticker'],['gif','GIF'],['forward','Forwarded'],['link','Link'],
+      ['site','Site'],['at','@ mention'],['welcome','Welcome'],['user_left','User left message'],
+      ['join_message','Join message'],['add_user','Add user message'],['bot','Bot'],
+      ['poll','Poll'],['rtl','Right to left languages']
     ];
     let text2 = 'Below you can see the status of group (lock), you can turn them on or off by clicking on them:\n\n';
     const keyboard2 = [];
@@ -1094,6 +1072,18 @@ bot.on('new_chat_members', async (ctx) => {
     const s = await getGroupSettings(g.id);
     const target = s ? s.target_additions : 5;
     const newMembers = ctx.message.new_chat_members || [];
+
+    // Join message / Add user message locks - delete the service message
+    if (newMembers.length > 0) {
+      const svcLocks = await getAllLocks(g.id);
+      const svcMap = {};
+      svcLocks.forEach(l => { svcMap[l.lock_type] = l.is_locked; });
+      const isSelfJoin = ctx.from && newMembers.length > 0 && ctx.from.id === newMembers[0].id;
+      if ((isSelfJoin && svcMap['join_message']) || (!isSelfJoin && svcMap['add_user'])) {
+        try { await ctx.deleteMessage(); } catch (e) {}
+        await logActivity(g.id, ctx.from.id, isSelfJoin ? 'lock_join_message' : 'lock_add_user', 'Deleted join/add service message');
+      }
+    }
     const adder = ctx.from;
     for (const member of newMembers) {
       if (member.is_bot) continue;
@@ -1150,6 +1140,14 @@ bot.on('left_chat_member', async (ctx) => {
     const leftMember = ctx.message.left_chat_member;
     if (leftMember && !leftMember.is_bot) {
       const g2 = await ensureGroup(ctx.chat);
+      const leftLocks = await getAllLocks(g2.id);
+      const leftMap = {};
+      leftLocks.forEach(l => { leftMap[l.lock_type] = l.is_locked; });
+      if (leftMap['user_left']) {
+        try { await ctx.deleteMessage(); } catch (e) {}
+        await logActivity(g2.id, leftMember.id, 'lock_user_left', 'Deleted user-left service message');
+        return;
+      }
       await logActivity(g2.id, leftMember.id, 'member_left', 'Member ' + leftMember.id + ' left');
     }
   } catch (err) { console.error('left_chat_member error:', err.message); }
@@ -1221,6 +1219,13 @@ bot.on('text', async (ctx) => {
     const lockMap = {};
     locks.forEach(l => { lockMap[l.lock_type] = l.is_locked; });
 
+    // Bot lock - delete messages from bots
+    if (lockMap['bot'] && ctx.from.is_bot) {
+      try { await ctx.deleteMessage(); } catch (e) {}
+      await logActivity(g.id, ctx.from.id, 'lock_bot', 'Deleted bot message');
+      return;
+    }
+
     // Check timed exceptions per lock type
     const userExceptions = await getExceptions(g.id);
     const userExceptionMap = {};
@@ -1256,10 +1261,6 @@ bot.on('text', async (ctx) => {
 
     // Content type locks (skip if user has exception for this type)
     const checkLock = (type) => lockMap[type] && !userExceptionMap[type];
-    if (ctx.message.voice && checkLock('voice')) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_voice', 'Deleted voice'); return; }
-    if (ctx.message.audio && checkLock('audio')) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_audio', 'Deleted audio'); return; }
-    if (ctx.message.photo && checkLock('image')) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_image', 'Deleted image'); return; }
-    if (ctx.message.video && checkLock('film')) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_film', 'Deleted video'); return; }
     if (ctx.message.document && checkLock('file')) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_file', 'Deleted file'); return; }
     if (ctx.message.contact && checkLock('contact')) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_contact', 'Deleted contact'); return; }
     if (ctx.message.game && checkLock('game')) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_game', 'Deleted game'); return; }
@@ -1276,11 +1277,10 @@ bot.on('text', async (ctx) => {
     if (ctx.message.text && checkLock('at')) {
       if (/@\w+/i.test(ctx.message.text)) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_at', 'Deleted @mention'); return; }
     }
-    if (ctx.message.text && checkLock('bot_command')) {
-      if (ctx.message.entities && ctx.message.entities.some(e => e.type === 'bot_command')) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_bot_command', 'Deleted command'); return; }
+    if (ctx.message.text && checkLock('rtl')) {
+      if (/[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(ctx.message.text)) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_rtl', 'Deleted right-to-left text'); return; }
     }
     if (ctx.message.poll && checkLock('poll')) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_poll', 'Deleted poll'); return; }
-    if (ctx.message.reply_markup && ctx.message.reply_markup.inline_keyboard && checkLock('inline_button')) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_inline_button', 'Deleted inline button'); return; }
 
     // Text control limits
     const tc = await getTextControl(g.id);
