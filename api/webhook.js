@@ -889,20 +889,38 @@ bot.command('start', async (ctx) => {
   await upsertUser(ctx.from);
   if (ctx.chat && (ctx.chat.type === 'group' || ctx.chat.type === 'supergroup')) {
     await ensureGroup(ctx.chat);
-    await ctx.reply('Grand Ethio Techs Bot has been added to ' + (ctx.chat.title || 'this group') + '! Use /groups in DM to configure.');
+    await ctx.reply('🇪🇹 *EthiBoost* has been added to ' + (ctx.chat.title || 'this group') + '! Use /groups in DM to configure.', { parse_mode: 'Markdown' });
   } else {
     const adminGroups = await getUserAdminGroups(ctx.from.id);
     if (adminGroups.length === 0) {
-      await ctx.reply('Welcome to Grand Ethio Techs Bot!\n\nYou are not an admin of any groups yet. Add me to a group and make me administrator to get started.');
+      await ctx.reply('🇪🇹 *EthiBoost | GROUP CONTROL CENTER*\n\n👋 *Welcome, Admin!*\n\nYou are not an admin of any groups yet. Add me to a group and make me administrator to get started.', { parse_mode: 'Markdown' });
       return;
     }
-    let text = 'GroupBooster\nat your service! Welcome to your group control center.\n\nSelect a group to configure:';
+    // Pagination: show 8 groups per page
+    const page = 0;
+    const perPage = 8;
+    const totalPages = Math.ceil(adminGroups.length / perPage);
+    const paginated = adminGroups.slice(page * perPage, (page + 1) * perPage);
+    let text = '🇪🇹 *EthiBoost | GROUP CONTROL CENTER*\n\n';
+    text += '👋 *Welcome, Admin!*\n\n';
+    text += 'Manage and configure your Telegram communities from one place.\n\n';
+    text += '👇 *SELECT A GROUP TO MANAGE:*\n';
     const keyboard = [];
-    for (const g of adminGroups) {
-      keyboard.push([{ text: g.title + ' (' + g.telegram_id + ')', callback_data: 'selectgroup:' + g.telegram_id }]);
+    for (const g of paginated) {
+      keyboard.push([{ text: '👥 ' + g.title, callback_data: 'selectgroup:' + g.telegram_id }]);
     }
-    keyboard.push([{ text: '🔙 Back', callback_data: 'menu_main' }]);
+    // Action buttons
+    const actionRow = [];
+    if (totalPages > 1) {
+      actionRow.push({ text: '➡️ Next', callback_data: 'groups_page:1' });
+    }
+    actionRow.push({ text: '📊 My Dashboard', callback_data: 'menu_dashboard' });
+    if (actionRow.length > 0) keyboard.push(actionRow);
+    keyboard.push([{ text: '➕ Add Another Group', callback_data: 'menu_addgroup' }]);
+    keyboard.push([{ text: 'ℹ️ Help & Instructions', callback_data: 'menu_help' }]);
+    keyboard.push([{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]);
     await ctx.reply(text, {
+      parse_mode: 'Markdown',
       reply_markup: { inline_keyboard: keyboard }
     });
   }
@@ -926,16 +944,34 @@ bot.on('callback_query', async (ctx) => {
   if (data === 'menu_main' || data === 'menu_start') {
     const adminGroups = await getUserAdminGroups(userId);
     if (adminGroups.length === 0) {
-      await ctx.editMessageText('Welcome to Grand Ethio Techs Bot!\n\nYou are not an admin of any groups yet. Add me to a group and make me administrator to get started.');
+      await ctx.editMessageText('🇪🇹 *EthiBoost | GROUP CONTROL CENTER*\n\n👋 *Welcome, Admin!*\n\nYou are not an admin of any groups yet. Add me to a group and make me administrator to get started.', { parse_mode: 'Markdown' });
       return;
     }
-    let text = 'GroupBooster\nat your service! Welcome to your group control center.\n\nSelect a group to configure:';
+    // Pagination: show 8 groups per page
+    const page = 0;
+    const perPage = 8;
+    const totalPages = Math.ceil(adminGroups.length / perPage);
+    const paginated = adminGroups.slice(page * perPage, (page + 1) * perPage);
+    let text = '🇪🇹 *EthiBoost | GROUP CONTROL CENTER*\n\n';
+    text += '👋 *Welcome, Admin!*\n\n';
+    text += 'Manage and configure your Telegram communities from one place.\n\n';
+    text += '👇 *SELECT A GROUP TO MANAGE:*\n';
     const keyboard = [];
-    for (const g of adminGroups) {
-      keyboard.push([{ text: g.title + ' (' + g.telegram_id + ')', callback_data: 'selectgroup:' + g.telegram_id }]);
+    for (const g of paginated) {
+      keyboard.push([{ text: '👥 ' + g.title, callback_data: 'selectgroup:' + g.telegram_id }]);
     }
-    keyboard.push([{ text: '🔙 Back', callback_data: 'menu_main' }]);
+    // Action buttons
+    const actionRow = [];
+    if (totalPages > 1) {
+      actionRow.push({ text: '➡️ Next', callback_data: 'groups_page:1' });
+    }
+    actionRow.push({ text: '📊 My Dashboard', callback_data: 'menu_dashboard' });
+    if (actionRow.length > 0) keyboard.push(actionRow);
+    keyboard.push([{ text: '➕ Add Another Group', callback_data: 'menu_addgroup' }]);
+    keyboard.push([{ text: 'ℹ️ Help & Instructions', callback_data: 'menu_help' }]);
+    keyboard.push([{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]);
     await ctx.editMessageText(text, {
+      parse_mode: 'Markdown',
       reply_markup: { inline_keyboard: keyboard }
     });
     return;
@@ -950,21 +986,29 @@ bot.on('callback_query', async (ctx) => {
       return;
     }
     const g = r.rows[0];
-    let text = 'GroupBooster\nat your service! Welcome to your group control center, select:\n\n';
-    text += 'Group : ' + g.title + '\n';
-    text += 'Group ID : ' + g.telegram_id + '\n\n';
+    // Get group stats for dashboard
+    const mb = await getMemberBooster(g.id);
+    const locks = await getAllLocks(g.id);
+    const lockedCount = locks.filter(l => l.is_locked).length;
+    const boosterStatus = mb && mb.is_active ? '✅ Active' : '❌ Inactive';
+    let text = '🇪🇹 *EthiBoost | GROUP CONTROL CENTER*\n\n';
+    text += '👥 *' + g.title + '*\n\n';
+    text += '🔧 *Configure settings for this group:*\n\n';
+    text += '〽️ Member Booster: ' + boosterStatus + '\n';
+    text += '🔒 Locks Enabled: ' + lockedCount + '/' + locks.length + '\n';
     await ctx.editMessageText(text, {
+      parse_mode: 'Markdown',
       reply_markup: {
         inline_keyboard: [
           [{ text: '〽️ Member Booster', callback_data: 'menu_booster:' + g.telegram_id }],
           [{ text: '🔒 Locks', callback_data: 'menu_locks:' + g.telegram_id }],
           [{ text: '✂️ Filters', callback_data: 'menu_filters:' + g.telegram_id }],
-          [{ text: '⚡ Silence mode', callback_data: 'menu_silence:' + g.telegram_id }],
-          [{ text: '📋 List of administrators', callback_data: 'menu_admins:' + g.telegram_id }],
-          [{ text: '🌂 Smart answers', callback_data: 'menu_smartanswers:' + g.telegram_id }],
-          [{ text: '🔄 Repetitive messages', callback_data: 'menu_repetitive:' + g.telegram_id }],
-          [{ text: '📌 Auto pin', callback_data: 'menu_autopin:' + g.telegram_id }],
-          [{ text: '🔙 Back', callback_data: 'menu_main' }]
+          [{ text: '⚡ Silence Mode', callback_data: 'menu_silence:' + g.telegram_id }],
+          [{ text: '📋 Administrators', callback_data: 'menu_admins:' + g.telegram_id }],
+          [{ text: '🌂 Smart Answers', callback_data: 'menu_smartanswers:' + g.telegram_id }],
+          [{ text: '🔄 Repetitive Messages', callback_data: 'menu_repetitive:' + g.telegram_id }],
+          [{ text: '📌 Auto Pin', callback_data: 'menu_autopin:' + g.telegram_id }],
+          [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
         ]
       }
     });
@@ -985,7 +1029,7 @@ bot.on('callback_query', async (ctx) => {
       reply_markup: {
         inline_keyboard: [
           [{ text: toggleBtn, callback_data: 'toggle_booster:' + g.telegram_id }],
-          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
         ]
       }
     });
@@ -1011,7 +1055,7 @@ bot.on('callback_query', async (ctx) => {
       reply_markup: {
         inline_keyboard: [
           [{ text: toggleBtn2, callback_data: 'toggle_booster:' + g.telegram_id }],
-          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
         ]
       }
     });
@@ -1046,7 +1090,7 @@ bot.on('callback_query', async (ctx) => {
       }
     }
     if (row.length > 0) keyboard.push(row);
-    keyboard.push([{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]);
+    keyboard.push([{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]);
     try {
       await ctx.editMessageText(text, {
         reply_markup: { inline_keyboard: keyboard }
@@ -1094,7 +1138,7 @@ bot.on('callback_query', async (ctx) => {
       }
     }
     if (row2.length > 0) keyboard2.push(row2);
-    keyboard2.push([{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]);
+    keyboard2.push([{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]);
     await ctx.editMessageText(text2, {
       reply_markup: { inline_keyboard: keyboard2 }
     });
@@ -1116,7 +1160,7 @@ bot.on('callback_query', async (ctx) => {
     await ctx.editMessageText(text, {
       reply_markup: {
         inline_keyboard: [
-          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
         ]
       }
     });
@@ -1135,7 +1179,7 @@ bot.on('callback_query', async (ctx) => {
     await ctx.editMessageText(text, {
       reply_markup: {
         inline_keyboard: [
-          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
         ]
       }
     });
@@ -1156,7 +1200,7 @@ bot.on('callback_query', async (ctx) => {
     await ctx.editMessageText(text, {
       reply_markup: {
         inline_keyboard: [
-          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
         ]
       }
     });
@@ -1177,7 +1221,7 @@ bot.on('callback_query', async (ctx) => {
     await ctx.editMessageText(text, {
       reply_markup: {
         inline_keyboard: [
-          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
         ]
       }
     });
@@ -1199,7 +1243,7 @@ bot.on('callback_query', async (ctx) => {
     await ctx.editMessageText(text, {
       reply_markup: {
         inline_keyboard: [
-          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
         ]
       }
     });
@@ -1218,7 +1262,7 @@ bot.on('callback_query', async (ctx) => {
     await ctx.editMessageText(text, {
       reply_markup: {
         inline_keyboard: [
-          [{ text: '🔙 Back', callback_data: 'selectgroup:' + g.telegram_id }]
+          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
         ]
       }
     });
@@ -1227,71 +1271,105 @@ bot.on('callback_query', async (ctx) => {
 
   // Non-group-specific menu handlers
   if (data === 'menu_pro') {
-    await ctx.editMessageText('👑 Get the pro version\n\nUpgrade to unlock premium features.\n\nContact @EthiboostBot for pricing.', {
-      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    await ctx.editMessageText('👑 *EthiBoost Pro*\n\nUpgrade to unlock premium features.\n\nContact @EthiboostBot for pricing.', {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
     });
     return;
   }
 
   if (data === 'menu_events') {
-    await ctx.editMessageText('📋 Events\n\nGroup event logs will appear here.', {
-      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    await ctx.editMessageText('📋 *Events*\n\nGroup event logs will appear here.', {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
     });
     return;
   }
 
   if (data === 'menu_settings') {
-    await ctx.editMessageText('⚙️ Group settings\n\nSelect a group to configure settings.', {
-      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    await ctx.editMessageText('⚙️ *Group Settings*\n\nSelect a group to configure settings.', {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
     });
     return;
   }
 
   if (data === 'menu_justs') {
-    await ctx.editMessageText('📐 Justs\n\nRestriction settings will appear here.', {
-      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    await ctx.editMessageText('📐 *Restrictions*\n\nRestriction settings will appear here.', {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
     });
     return;
   }
 
   if (data === 'menu_freeusers') {
-    await ctx.editMessageText('📋 List of free users\n\nNo free users configured.', {
-      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    await ctx.editMessageText('📋 *Free Users*\n\nNo free users configured.', {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
     });
     return;
   }
 
   if (data === 'menu_captcha') {
-    await ctx.editMessageText('🤖 I\'m not a robot\n\nCAPTCHA settings will appear here.', {
-      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    await ctx.editMessageText('🤖 *CAPTCHA*\n\nCAPTCHA settings will appear here.', {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
     });
     return;
   }
 
   if (data === 'menu_adder') {
-    await ctx.editMessageText('🤖 What to do with the robot adder?\n\nRobot adder settings will appear here.', {
-      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    await ctx.editMessageText('🤖 *Robot Adder*\n\nRobot adder settings will appear here.', {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
     });
     return;
   }
 
   if (data === 'menu_booster') {
-    await ctx.editMessageText('⚡ MemberBooster\n\nMember booster settings will appear here.', {
-      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    await ctx.editMessageText('⚡ *Member Booster*\n\nMember booster settings will appear here.', {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
     });
     return;
   }
 
   if (data === 'menu_instructions') {
-    await ctx.editMessageText('💎 Instructions guide\n\nInstructions will appear here.', {
-      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    await ctx.editMessageText('💎 *Help & Instructions*\n\nInstructions will appear here.', {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
+    });
+    return;
+  }
+
+  if (data === 'menu_dashboard') {
+    await ctx.editMessageText('📊 *My Dashboard*\n\nOverview of your managed groups.\n\nUse the main menu to select a group and view its settings.', {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
+    });
+    return;
+  }
+
+  if (data === 'menu_addgroup') {
+    await ctx.editMessageText('➕ *Add Another Group*\n\nAdd @EthiboostBot to a new group and make it administrator to manage it here.', {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
+    });
+    return;
+  }
+
+  if (data === 'menu_help') {
+    await ctx.editMessageText('ℹ️ *Help & Instructions*\n\n1. Add @EthiboostBot to your group\n2. Make it administrator\n3. Use /groups in DM to configure\n4. Select a group to manage settings\n\nNeed help? Contact @EthiboostBot', {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
     });
     return;
   }
 
   if (data === 'menu_next') {
-    await ctx.editMessageText('GroupBooster\nat your service! Page 2\n\nMore features coming soon.', {
-      reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
+    await ctx.editMessageText('🇪🇹 *EthiBoost | GROUP CONTROL CENTER*\n\n👋 *Welcome, Admin!*\n\nManage and configure your Telegram communities from one place.\n\n👇 *SELECT A GROUP TO MANAGE:*\n\nMore features coming soon.', {
+      parse_mode: 'Markdown',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
     });
     return;
   }
@@ -1720,7 +1798,7 @@ module.exports = async (req, res) => {
       await bot.handleUpdate(req.body);
       return res.status(200).send('OK');
     }
-    res.status(200).send('Grand Ethio Techs Bot is running');
+    res.status(200).send('EthiBoost Bot is running');
   } catch (err) {
     console.error('Webhook error:', err.message);
     res.status(500).send('Error: ' + err.message);

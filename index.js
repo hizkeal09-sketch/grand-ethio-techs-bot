@@ -193,7 +193,7 @@ if (require.main === module) {
     });
 
     app.listen(port, () => {
-      console.log(`Grand Ethio Techs Bot running in webhook mode on port ${port}`);
+      console.log(`EthiBoost Bot running in webhook mode on port ${port}`);
     });
   } else {
     // Local development polling mode
@@ -207,7 +207,7 @@ if (require.main === module) {
         'chat_member'
       ]
     }).then(() => {
-      console.log('Grand Ethio Techs Bot is running in polling mode...');
+      console.log('EthiBoost Bot is running in polling mode...');
       console.log('Add the bot to your group and make it Administrator with Restrict Members permission.');
     }).catch((err) => {
       console.error('Failed to launch bot:', err);

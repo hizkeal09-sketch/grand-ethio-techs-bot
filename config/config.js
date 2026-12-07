@@ -1,11 +1,11 @@
 /**
- * Grand Ethio Techs - Configuration
+ * EthiBoost - Configuration
  * Central configuration for the bot
  */
 
 const config = {
   // Bot identity
-  botName: 'Grand Ethio Techs',
+  botName: 'EthiBoost',
   botUsername: '@EthiboostBot',
 
   // Default settings for new groups
