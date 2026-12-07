@@ -1591,7 +1591,23 @@ bot.on('text', async (ctx) => {
       const target = await getForceAddRequirement(g.id, ctx.from.id, s);
       // Only enforce Member Booster restriction when booster is active and requirement > 0
       if (mb && mb.is_active && target > 0) {
-        try { await ctx.deleteMessage(); } catch (e) {}
+        let deleted = false;
+        try {
+          await ctx.deleteMessage();
+          deleted = true;
+        } catch (delErr) {
+          console.error('Member Booster: deleteMessage failed for group ' + g.id + ' user ' + ctx.from.id + ':', delErr.message);
+          // Fallback: try direct Telegram API call
+          try {
+            await ctx.telegram.deleteMessage(g.telegram_id, ctx.message.message_id);
+            deleted = true;
+          } catch (delErr2) {
+            console.error('Member Booster: fallback deleteMessage also failed:', delErr2.message);
+          }
+        }
+        if (!deleted) {
+          console.error('Member Booster: could not delete message - ensure bot has can_delete_messages admin permission');
+        }
         const current = await getAdditionCount(g.id, ctx.from.id);
         const remain = Math.max(0, target - current);
         const first = ctx.from.first_name || '';
