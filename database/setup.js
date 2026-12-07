@@ -352,6 +352,18 @@ BEGIN
   END IF;
 END $$;
 
+-- Track Member Booster group notification messages for auto-delete cleanup
+CREATE TABLE IF NOT EXISTS member_booster_notifications (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  message_id INTEGER NOT NULL,
+  user_telegram_id BIGINT NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_member_booster_notifications_group ON member_booster_notifications(group_id);
+CREATE INDEX IF NOT EXISTS idx_member_booster_notifications_created ON member_booster_notifications(created_at);
+
 -- Index for 24h ranking queries
 CREATE INDEX IF NOT EXISTS idx_member_additions_added_at ON member_additions(added_at);
 CREATE INDEX IF NOT EXISTS idx_member_booster_user_settings_group ON member_booster_user_settings(group_id);

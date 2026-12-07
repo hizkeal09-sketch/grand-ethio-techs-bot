@@ -327,6 +327,22 @@ async function clearUserCustomMax(gid, uid) {
   await pool.query('DELETE FROM member_booster_user_settings WHERE group_id = $1 AND user_telegram_id = $2', [gid, uid]);
 }
 
+async function recordBoosterNotification(gid, messageId, uid) {
+  await pool.query(`INSERT INTO member_booster_notifications (group_id, message_id, user_telegram_id, created_at)
+    VALUES ($1,$2,$3,CURRENT_TIMESTAMP)`, [gid, messageId, uid]);
+}
+
+async function getExpiredBoosterNotifications(secondsAgo) {
+  const r = await pool.query(`SELECT id, group_id, message_id, user_telegram_id, created_at
+    FROM member_booster_notifications
+    WHERE created_at < NOW() - INTERVAL '${secondsAgo} seconds'`);
+  return r.rows;
+}
+
+async function deleteBoosterNotificationRecord(id) {
+  await pool.query('DELETE FROM member_booster_notifications WHERE id = $1', [id]);
+}
+
 const groupPermsCache = new Map();
 async function getGroupTelegramId(gid) {
   try {
@@ -1630,15 +1646,13 @@ bot.on('text', async (ctx) => {
             } catch (e2) {}
           }
         }
-        // Auto-delete the group notification after 60 seconds
+        // Record the group notification for cron-based auto-delete after 60 seconds
         if (groupNotifyMsgId) {
-          setTimeout(async () => {
-            try {
-              await ctx.telegram.deleteMessage(g.telegram_id, groupNotifyMsgId);
-            } catch (e) {
-              // Ignore - message may already be deleted or bot may not have permission
-            }
-          }, 60000);
+          try {
+            await recordBoosterNotification(g.id, groupNotifyMsgId, ctx.from.id);
+          } catch (e) {
+            console.error('Member Booster: recordBoosterNotification failed:', e.message);
+          }
         }
         // Also send a DM so the user always receives it
         try {
@@ -1706,5 +1720,8 @@ module.exports._test = {
   boosterNotifyAllowed,
   boosterNotifyCooldown,
   isAdminCheck,
-  pool
+  pool,
+  recordBoosterNotification,
+  getExpiredBoosterNotifications,
+  deleteBoosterNotificationRecord
 };
