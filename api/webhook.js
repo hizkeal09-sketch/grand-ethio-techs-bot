@@ -1522,7 +1522,7 @@ bot.on('callback_query', async (ctx) => {
     // Build message
     let text = '🇪🇹 *ETHIBOOST | ADMIN DASHBOARD*\n\n';
     text += '👋 Welcome, Admin!\n\n';
-    text += '📊 *YOUR BOT STATISTICS* (across your ' + totalGroups + ' group(s))*\n\n';
+    text += '📊 *YOUR BOT STATISTICS* (across your ' + totalGroups + ' group(s))\n\n';
     text += '👥 Total Managed Groups: ' + totalGroups + '\n';
     text += '➕ Total Members Added: ' + totalMembersAdded + '\n';
     text += '⚡ Active Contributors: ' + activeContributors + '\n';
