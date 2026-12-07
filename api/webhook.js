@@ -1618,12 +1618,27 @@ bot.on('text', async (ctx) => {
           + '📊 Your invitation progress: ' + current + '/' + target + '\n\n'
           + '🇪🇹 Help our community grow! Once you complete the invitation requirement, you can start chatting freely.';
         // Send notification to the group with per-user-per-group cooldown (30s)
+        let groupNotifyMsgId = null;
         if (boosterNotifyAllowed(g.id, ctx.from.id)) {
           try {
-            await ctx.reply(notification);
+            const sent = await ctx.reply(notification);
+            groupNotifyMsgId = sent.message_id;
           } catch (e) {
-            try { await ctx.telegram.sendMessage(g.telegram_id, notification); } catch (e2) {}
+            try {
+              const sent = await ctx.telegram.sendMessage(g.telegram_id, notification);
+              groupNotifyMsgId = sent.message_id;
+            } catch (e2) {}
           }
+        }
+        // Auto-delete the group notification after 60 seconds
+        if (groupNotifyMsgId) {
+          setTimeout(async () => {
+            try {
+              await ctx.telegram.deleteMessage(g.telegram_id, groupNotifyMsgId);
+            } catch (e) {
+              // Ignore - message may already be deleted or bot may not have permission
+            }
+          }, 60000);
         }
         // Also send a DM so the user always receives it
         try {
