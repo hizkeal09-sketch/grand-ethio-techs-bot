@@ -1430,8 +1430,8 @@ bot.on('text', async (ctx) => {
     }
 
     if (isAdmin || isSuper) return;
-    const isExempt = await isExempt(g.id, ctx.from.id);
-    if (isExempt) return;
+    const memberExempt = await isExempt(g.id, ctx.from.id);
+    if (memberExempt) return;
 
     // Cleanup expired exceptions
     await cleanupExpiredExceptions();
