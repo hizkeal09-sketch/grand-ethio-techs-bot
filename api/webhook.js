@@ -343,6 +343,26 @@ async function deleteBoosterNotificationRecord(id) {
   await pool.query('DELETE FROM member_booster_notifications WHERE id = $1', [id]);
 }
 
+async function cleanupExpiredBoosterNotifications(gid) {
+  try {
+    const expired = await getExpiredBoosterNotifications(60);
+    const groupExpired = expired.filter((r) => r.group_id === gid);
+    for (const row of groupExpired) {
+      // Get telegram chat id
+      const tg = await getGroupTelegramId(gid);
+      if (!tg) continue;
+      try {
+        await bot.telegram.deleteMessage(tg, row.message_id);
+      } catch (e) {
+        // Ignore - already deleted or no permission
+      }
+      await deleteBoosterNotificationRecord(row.id);
+    }
+  } catch (e) {
+    console.error('cleanupExpiredBoosterNotifications error:', e.message);
+  }
+}
+
 const groupPermsCache = new Map();
 async function getGroupTelegramId(gid) {
   try {
@@ -1435,6 +1455,8 @@ bot.on('text', async (ctx) => {
     await ensureGroup(ctx.chat);
     const g = await ensureGroup(ctx.chat);
     const s = await getGroupSettings(g.id);
+    // Lazy cleanup: delete expired booster notifications (>60s old) for this group
+    await cleanupExpiredBoosterNotifications(g.id);
     const now = new Date();
     const isAdmin = await isAdminCheck(ctx.from.id, g.telegram_id);
     const isSuper = isSuperAdmin(ctx.from.id);
