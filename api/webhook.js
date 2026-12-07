@@ -327,6 +327,20 @@ async function clearUserCustomMax(gid, uid) {
   await pool.query('DELETE FROM member_booster_user_settings WHERE group_id = $1 AND user_telegram_id = $2', [gid, uid]);
 }
 
+// Escape Markdown special characters
+function escapeMd(text) {
+  if (!text) return '';
+  return String(text).replace(/[_*[\]()~`>#+\-=|{}.!]/g, '\\$&');
+}
+
+// Helper: get user display name safely
+function getUserName(u) {
+  if (!u) return 'Unknown';
+  if (u.username) return '@' + u.username;
+  const n = [u.first_name, u.last_name].filter(Boolean).join(' ').trim();
+  return n || ('User ' + (u.id || '?'));
+}
+
 async function recordBoosterNotification(gid, messageId, uid) {
   await pool.query(`INSERT INTO member_booster_notifications (group_id, message_id, user_telegram_id, created_at)
     VALUES ($1,$2,$3,CURRENT_TIMESTAMP)`, [gid, messageId, uid]);
@@ -535,7 +549,7 @@ async function sendTop(ctx, g, last24) {
   try {
     const rows = await getTopInviters(g.id, last24);
     const title = last24 ? '🏆 Top 50 - invitations in the last 24 hours' : '🏆 Top 50 - lifetime invitations';
-    let text = title + '\nGroup: ' + (g.title || 'this group') + '\n';
+    let text = title + '\nGroup: ' + (escapeMd(g.title) || 'this group') + '\n';
     if (rows.length === 0) {
       text += '\nNo invitation records yet.';
     } else {
@@ -1011,7 +1025,7 @@ bot.command('start', async (ctx) => {
     text += '👇 *SELECT A GROUP TO MANAGE:*\n';
     const keyboard = [];
     for (const g of paginated) {
-      keyboard.push([{ text: '👥 ' + g.title, callback_data: 'selectgroup:' + g.telegram_id }]);
+      keyboard.push([{ text: '👥 ' + escapeMd(g.title), callback_data: 'selectgroup:' + g.telegram_id }]);
     }
     // Action buttons
     const actionRow = [];
@@ -1062,7 +1076,7 @@ bot.on('callback_query', async (ctx) => {
     text += '👇 *SELECT A GROUP TO MANAGE:*\n';
     const keyboard = [];
     for (const g of paginated) {
-      keyboard.push([{ text: '👥 ' + g.title, callback_data: 'selectgroup:' + g.telegram_id }]);
+      keyboard.push([{ text: '👥 ' + escapeMd(g.title), callback_data: 'selectgroup:' + g.telegram_id }]);
     }
     // Action buttons
     const actionRow = [];
@@ -1096,7 +1110,7 @@ bot.on('callback_query', async (ctx) => {
     const lockedCount = locks.filter(l => l.is_locked).length;
     const boosterStatus = mb && mb.is_active ? '✅ Active' : '❌ Inactive';
     let text = '🇪🇹 *EthiBoost | GROUP CONTROL CENTER*\n\n';
-    text += '👥 *' + g.title + '*\n\n';
+    text += '👥 *' + escapeMd(g.title) + '*\n\n';
     text += '🔧 *Configure settings for this group:*\n\n';
     text += '〽️ Member Booster: ' + boosterStatus + '\n';
     text += '🔒 Locks Enabled: ' + lockedCount + '/' + locks.length + '\n';
@@ -1149,7 +1163,7 @@ bot.on('callback_query', async (ctx) => {
     const mb = await getMemberBooster(g.id);
     const newStatus = !(mb && mb.is_active);
     await setMemberBooster(g.id, newStatus);
-    await logActivity(g.id, userId, 'toggle_booster', 'MemberBooster ' + (newStatus ? 'activated' : 'deactivated') + ' in ' + g.title);
+    await logActivity(g.id, userId, 'toggle_booster', 'MemberBooster ' + (newStatus ? 'activated' : 'deactivated') + ' in ' + escapeMd(g.title));
     // Re-show booster screen
     const mb2 = await getMemberBooster(g.id);
     const toggleBtn2 = mb2 && mb2.is_active ? '❌ Deactivate Member Booster' : '✅ Activate Member Booster';
@@ -1217,7 +1231,7 @@ bot.on('callback_query', async (ctx) => {
     const existing = await getLock(g.id, lockType);
     const newStatus = !existing || !existing.is_locked;
     await setLock(g.id, lockType, newStatus);
-    await logActivity(g.id, userId, 'toggle_lock', 'Toggled ' + lockType + ' to ' + newStatus + ' in ' + g.title);
+    await logActivity(g.id, userId, 'toggle_lock', 'Toggled ' + lockType + ' to ' + newStatus + ' in ' + escapeMd(g.title));
     // Re-show locks menu with updated status
     const locks = await getAllLocks(g.id);
     const lockMap2 = {};
@@ -1255,7 +1269,7 @@ bot.on('callback_query', async (ctx) => {
     if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const filters = await getFilters(g.id);
-    let text = '✂️ Filters\nGroup: ' + g.title + '\n\n';
+    let text = '✂️ Filters\nGroup: ' + escapeMd(g.title) + '\n\n';
     if (filters.length === 0) text += 'No filters configured.';
     else {
       filters.forEach((f, i) => { text += (i + 1) + '. ' + f.filter_value + '\n'; });
@@ -1277,7 +1291,7 @@ bot.on('callback_query', async (ctx) => {
     if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const silent = await getSilentMode(g.id);
-    let text = '⚡ Silence mode Settings\nGroup: ' + g.title + '\n\n';
+    let text = '⚡ Silence mode Settings\nGroup: ' + escapeMd(g.title) + '\n\n';
     text += 'Status: ' + (silent && silent.is_active ? '🔇 Active' : '🔊 Inactive') + '\n\n';
     text += 'Use /silent <group_id> to toggle.';
     await ctx.editMessageText(text, {
@@ -1296,7 +1310,7 @@ bot.on('callback_query', async (ctx) => {
     if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const admins = await getAdminsList(g.id);
-    let text = '📋 List of administrators\nGroup: ' + g.title + '\n\n';
+    let text = '📋 List of administrators\nGroup: ' + escapeMd(g.title) + '\n\n';
     if (admins.length === 0) text += 'No administrators configured.';
     else {
       admins.forEach((a, i) => { text += (i + 1) + '. User ' + a.user_telegram_id + ' (' + a.role + ')\n'; });
@@ -1317,7 +1331,7 @@ bot.on('callback_query', async (ctx) => {
     if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const answers = await getSmartAnswers(g.id);
-    let text = '🌂 Smart answers\nGroup: ' + g.title + '\n\n';
+    let text = '🌂 Smart answers\nGroup: ' + escapeMd(g.title) + '\n\n';
     if (answers.length === 0) text += 'No smart answers configured.';
     else {
       answers.forEach((a, i) => { text += (i + 1) + '. "' + a.trigger_text + '" → "' + a.response_text + '"\n'; });
@@ -1338,7 +1352,7 @@ bot.on('callback_query', async (ctx) => {
     if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const rep = await getRepetitiveSettings(g.id);
-    let text = '🔄 Repetitive messages\nGroup: ' + g.title + '\n\n';
+    let text = '🔄 Repetitive messages\nGroup: ' + escapeMd(g.title) + '\n\n';
     text += 'Status: ' + (rep && rep.enabled ? '✅ Enabled' : '✖️ Disabled') + '\n';
     text += 'Mode: ' + (rep ? rep.mode : 'copy') + '\n';
     text += 'Limit: ' + (rep ? rep.message_limit : 5) + '\n';
@@ -1360,7 +1374,7 @@ bot.on('callback_query', async (ctx) => {
     if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
     const g = r.rows[0];
     const pin = await getAutoPin(g.id);
-    let text = '📌 Auto pin\nGroup: ' + g.title + '\n\n';
+    let text = '📌 Auto pin\nGroup: ' + escapeMd(g.title) + '\n\n';
     text += 'Status: ' + (pin ? '✅ Enabled' : '✖️ Disabled') + '\n';
     if (pin) text += 'Pinned message ID: ' + pin.message_id + '\n';
     await ctx.editMessageText(text, {
@@ -1535,12 +1549,7 @@ bot.on('callback_query', async (ctx) => {
         gTopCnt = parseInt(gTop.rows[0].cnt, 10);
         const uRow = await pool.query('SELECT username, first_name, last_name FROM users WHERE telegram_id = $1', [gTop.rows[0].inviter_telegram_id]);
         if (uRow.rows.length > 0) {
-          const u = uRow.rows[0];
-          if (u.username) gTopName = '@' + u.username;
-          else {
-            const n = [u.first_name, u.last_name].filter(Boolean).join(' ').trim();
-            gTopName = n || 'User ' + gTop.rows[0].inviter_telegram_id;
-          }
+            gTopName = getUserName(uRow.rows[0]);
         }
       }
 
@@ -1562,7 +1571,7 @@ bot.on('callback_query', async (ctx) => {
       );
       const gMonthCnt = parseInt(gMonth.rows[0].cnt, 10) || 0;
 
-      text += '👥 Group: ' + g.title + '\n';
+      text += '👥 Group: ' + escapeMd(g.title) + '\n';
       text += '➕ Members Added: ' + gAdded + '\n';
       text += '⚡ Contributors: ' + gContributors + '\n';
       text += '🎯 Add Target: ' + gTargetVal + '\n';
@@ -1585,7 +1594,7 @@ bot.on('callback_query', async (ctx) => {
         );
         const gTargetVal = gTarget.rows.length > 0 ? gTarget.rows[0].target_additions : 0;
 
-        text += '👥 ' + g.title + '\n';
+        text += '👥 ' + escapeMd(g.title) + '\n';
         text += '   ➕ ' + gAdded + ' members | 🎯 Target: ' + gTargetVal + '\n';
       }
       text += '\n';
@@ -1616,17 +1625,8 @@ bot.on('callback_query', async (ctx) => {
             'SELECT username, first_name, last_name FROM users WHERE telegram_id = $1',
             [c.inviter_telegram_id]
           );
-          let name = 'User ' + c.inviter_telegram_id;
-          if (userRow.rows.length > 0) {
-            const u = userRow.rows[0];
-            if (u.username) {
-              name = '@' + u.username;
-            } else {
-              const n = [u.first_name, u.last_name].filter(Boolean).join(' ').trim();
-              name = n || ('User ' + c.inviter_telegram_id);
-            }
-          }
-          text += medals[i] + ' ' + name + ' — ' + c.cnt + ' members\n';
+            let name = getUserName(uRow.rows[0]);
+            text += medals[i] + ' ' + escapeMd(name) + ' — ' + c.cnt + ' members\n';
         }
       } else {
         text += 'No contributors yet.\n';
@@ -1635,17 +1635,36 @@ bot.on('callback_query', async (ctx) => {
       text += 'No contributors yet.\n';
     }
 
-    await ctx.editMessageText(text, {
-      parse_mode: 'Markdown',
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '🏆 Full Leaderboard', callback_data: 'menu_leaderboard' }],
-          [{ text: '👥 Manage Groups', callback_data: 'menu_main' }],
-          [{ text: '🔄 Refresh Dashboard', callback_data: 'menu_dashboard' }],
-          [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
-        ]
+    try {
+      await ctx.editMessageText(text, {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '🏆 Full Leaderboard', callback_data: 'menu_leaderboard' }],
+            [{ text: '👥 Manage Groups', callback_data: 'menu_main' }],
+            [{ text: '🔄 Refresh Dashboard', callback_data: 'menu_dashboard' }],
+            [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
+          ]
+        }
+      });
+    } catch (editErr) {
+      console.error('dashboard edit error:', editErr.message);
+      try {
+        await ctx.editMessageText(text.replace(/[*_`]/g, ''), {
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '🏆 Full Leaderboard', callback_data: 'menu_leaderboard' }],
+              [{ text: '👥 Manage Groups', callback_data: 'menu_main' }],
+              [{ text: '🔄 Refresh Dashboard', callback_data: 'menu_dashboard' }],
+              [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
+            ]
+          }
+        });
+      } catch (editErr2) {
+        console.error('dashboard fallback error:', editErr2.message);
+        await ctx.answerCbQuery('Error loading dashboard. Please try again.');
       }
-    });
+    }
     return;
   }
 
