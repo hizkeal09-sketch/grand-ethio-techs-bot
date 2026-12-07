@@ -961,7 +961,7 @@ bot.command('owner', async (ctx) => {
 
   const text = '🇪🇹 *ETHIBOOST – OWNER DASHBOARD*\n\n'
     + '👑 Welcome, Owner!\n\n'
-    + '📊 *PLATFORM OVERVIEW*\n\n'
+    + '📊 *PLATFORM OVERVIEW* (all ' + totalGroups + ' group(s) platform-wide)*\n\n'
     + '👥 Total Registered Groups: ' + totalGroups + '\n'
     + '🟢 Active Groups: ' + activeGroups + '\n'
     + '👤 Total Unique Contributors: ' + totalContributors + '\n'
@@ -1522,7 +1522,7 @@ bot.on('callback_query', async (ctx) => {
     // Build message
     let text = '🇪🇹 *ETHIBOOST | ADMIN DASHBOARD*\n\n';
     text += '👋 Welcome, Admin!\n\n';
-    text += '📊 *YOUR BOT STATISTICS*\n\n';
+    text += '📊 *YOUR BOT STATISTICS* (across your ' + totalGroups + ' group(s))*\n\n';
     text += '👥 Total Managed Groups: ' + totalGroups + '\n';
     text += '➕ Total Members Added: ' + totalMembersAdded + '\n';
     text += '⚡ Active Contributors: ' + activeContributors + '\n';
