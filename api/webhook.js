@@ -826,7 +826,7 @@ async function getUserAdminGroups(uid) {
 // Resolve group from DM context - supports optional group_id as first arg
 async function resolveDMGroup(ctx, rawArgs) {
   if (!ctx.chat || ctx.chat.type !== 'private') {
-    await ctx.reply('⚠️ This command only works in direct message with the bot.\nPlease DM @GrandEthioTechsBot to configure your groups.');
+    await ctx.reply('⚠️ This command only works in direct message with the bot.\nPlease DM @EthiboostBot to configure your groups.');
     return null;
   }
   let groupIdArg = null;
@@ -1227,7 +1227,7 @@ bot.on('callback_query', async (ctx) => {
 
   // Non-group-specific menu handlers
   if (data === 'menu_pro') {
-    await ctx.editMessageText('👑 Get the pro version\n\nUpgrade to unlock premium features.\n\nContact @GrandEthioTechsBot for pricing.', {
+    await ctx.editMessageText('👑 Get the pro version\n\nUpgrade to unlock premium features.\n\nContact @EthiboostBot for pricing.', {
       reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'menu_main' }]] }
     });
     return;

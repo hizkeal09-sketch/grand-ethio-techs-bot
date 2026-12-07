@@ -6,7 +6,7 @@
 const config = {
   // Bot identity
   botName: 'Grand Ethio Techs',
-  botUsername: '@GrandEthioTechsBot',
+  botUsername: '@EthiboostBot',
 
   // Default settings for new groups
   defaultTargetAdditions: 5,
