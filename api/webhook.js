@@ -1450,30 +1450,26 @@ bot.on('callback_query', async (ctx) => {
     const adminGroups = await getUserAdminGroups(userId);
     const groupIds = adminGroups.map((g) => g.id);
     let totalGroups = adminGroups.length;
-    let totalMembersAdded = 0;
-    let activeContributors = 0;
-    let todayAdded = 0;
-    let weekAdded = 0;
-    let monthAdded = 0;
-    let topContributors = [];
-    let defaultTarget = 0;
+    let grandTotalAdded = 0;
+    let grandTotalContributors = 0;
+    let grandToday = 0;
+    let grandWeek = 0;
+    let grandMonth = 0;
 
     if (groupIds.length > 0) {
-      // Total members added across all managed groups
+      // Overall grand totals across all managed groups
       const countResult = await pool.query(
         'SELECT COUNT(*) AS cnt FROM member_additions WHERE group_id = ANY($1) AND is_valid = TRUE',
         [groupIds]
       );
-      totalMembersAdded = parseInt(countResult.rows[0].cnt, 10) || 0;
+      grandTotalAdded = parseInt(countResult.rows[0].cnt, 10) || 0;
 
-      // Active contributors (distinct inviters with valid additions)
       const contribResult = await pool.query(
         'SELECT COUNT(DISTINCT inviter_telegram_id) AS cnt FROM member_additions WHERE group_id = ANY($1) AND is_valid = TRUE',
         [groupIds]
       );
-      activeContributors = parseInt(contribResult.rows[0].cnt, 10) || 0;
+      grandTotalContributors = parseInt(contribResult.rows[0].cnt, 10) || 0;
 
-      // Community growth: today, week, month
       const now = new Date();
       const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
       const weekStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -1487,11 +1483,121 @@ bot.on('callback_query', async (ctx) => {
          FROM member_additions WHERE group_id = ANY($1) AND is_valid = TRUE`,
         [groupIds, todayStart, weekStart, monthStart]
       );
-      todayAdded = parseInt(growthResult.rows[0].today_cnt, 10) || 0;
-      weekAdded = parseInt(growthResult.rows[0].week_cnt, 10) || 0;
-      monthAdded = parseInt(growthResult.rows[0].month_cnt, 10) || 0;
+      grandToday = parseInt(growthResult.rows[0].today_cnt, 10) || 0;
+      grandWeek = parseInt(growthResult.rows[0].week_cnt, 10) || 0;
+      grandMonth = parseInt(growthResult.rows[0].month_cnt, 10) || 0;
+    }
 
-      // Top 3 contributors across all managed groups
+    // Build message
+    let text = '🇪🇹 *ETHIBOOST | ADMIN DASHBOARD*\n\n';
+    text += '👋 Welcome, Admin!\n\n';
+    text += '📊 *YOUR GROUP STATISTICS*\n\n';
+
+    if (totalGroups === 0) {
+      text += 'You are not an admin of any groups yet.\n';
+    } else if (totalGroups === 1) {
+      // Single group - detailed per-group view
+      const g = adminGroups[0];
+      const gid = g.id;
+
+      // Group-specific stats
+      const gCount = await pool.query(
+        'SELECT COUNT(*) AS cnt FROM member_additions WHERE group_id = $1 AND is_valid = TRUE',
+        [gid]
+      );
+      const gAdded = parseInt(gCount.rows[0].cnt, 10) || 0;
+
+      const gContrib = await pool.query(
+        'SELECT COUNT(DISTINCT inviter_telegram_id) AS cnt FROM member_additions WHERE group_id = $1 AND is_valid = TRUE',
+        [gid]
+      );
+      const gContributors = parseInt(gContrib.rows[0].cnt, 10) || 0;
+
+      const gTarget = await pool.query(
+        'SELECT target_additions FROM group_settings WHERE group_id = $1',
+        [gid]
+      );
+      const gTargetVal = gTarget.rows.length > 0 ? gTarget.rows[0].target_additions : 0;
+
+      const gTop = await pool.query(
+        `SELECT ma.inviter_telegram_id, COUNT(*) AS cnt
+         FROM member_additions ma
+         WHERE ma.group_id = $1 AND ma.is_valid = TRUE
+           AND ma.inviter_telegram_id <> ma.added_member_telegram_id
+         GROUP BY ma.inviter_telegram_id
+         ORDER BY cnt DESC, ma.inviter_telegram_id ASC
+         LIMIT 1`,
+        [gid]
+      );
+      let gTopName = 'None';
+      let gTopCnt = 0;
+      if (gTop.rows.length > 0) {
+        gTopCnt = parseInt(gTop.rows[0].cnt, 10);
+        const uRow = await pool.query('SELECT username, first_name, last_name FROM users WHERE telegram_id = $1', [gTop.rows[0].inviter_telegram_id]);
+        if (uRow.rows.length > 0) {
+          const u = uRow.rows[0];
+          if (u.username) gTopName = '@' + u.username;
+          else {
+            const n = [u.first_name, u.last_name].filter(Boolean).join(' ').trim();
+            gTopName = n || 'User ' + gTop.rows[0].inviter_telegram_id;
+          }
+        }
+      }
+
+      const gToday = await pool.query(
+        'SELECT COUNT(*) AS cnt FROM member_additions WHERE group_id = $1 AND added_at >= $2 AND is_valid = TRUE',
+        [gid, todayStart]
+      );
+      const gTodayCnt = parseInt(gToday.rows[0].cnt, 10) || 0;
+
+      const gWeek = await pool.query(
+        'SELECT COUNT(*) AS cnt FROM member_additions WHERE group_id = $1 AND added_at >= $2 AND is_valid = TRUE',
+        [gid, weekStart]
+      );
+      const gWeekCnt = parseInt(gWeek.rows[0].cnt, 10) || 0;
+
+      const gMonth = await pool.query(
+        'SELECT COUNT(*) AS cnt FROM member_additions WHERE group_id = $1 AND added_at >= $2 AND is_valid = TRUE',
+        [gid, monthStart]
+      );
+      const gMonthCnt = parseInt(gMonth.rows[0].cnt, 10) || 0;
+
+      text += '👥 Group: ' + g.title + '\n';
+      text += '➕ Members Added: ' + gAdded + '\n';
+      text += '⚡ Contributors: ' + gContributors + '\n';
+      text += '🎯 Add Target: ' + gTargetVal + '\n';
+      text += '🏆 Top Contributor: ' + gTopName + ' (' + gTopCnt + ')\n';
+      text += '📅 Today: ' + gTodayCnt + ' | Week: ' + gWeekCnt + ' | Month: ' + gMonthCnt + '\n\n';
+    } else {
+      // Multiple groups - show per-group summary list
+      text += 'You manage ' + totalGroups + ' group(s):\n\n';
+      for (const g of adminGroups) {
+        const gid = g.id;
+        const gCount = await pool.query(
+          'SELECT COUNT(*) AS cnt FROM member_additions WHERE group_id = $1 AND is_valid = TRUE',
+          [gid]
+        );
+        const gAdded = parseInt(gCount.rows[0].cnt, 10) || 0;
+
+        const gTarget = await pool.query(
+          'SELECT target_additions FROM group_settings WHERE group_id = $1',
+          [gid]
+        );
+        const gTargetVal = gTarget.rows.length > 0 ? gTarget.rows[0].target_additions : 0;
+
+        text += '👥 ' + g.title + '\n';
+        text += '   ➕ ' + gAdded + ' members | 🎯 Target: ' + gTargetVal + '\n';
+      }
+      text += '\n';
+    }
+
+    text += '📈 *GRAND TOTALS (all your groups)*\n';
+    text += '➕ Total Members Added: ' + grandTotalAdded + '\n';
+    text += '⚡ Total Contributors: ' + grandTotalContributors + '\n';
+    text += '📅 Today: ' + grandToday + ' | Week: ' + grandWeek + ' | Month: ' + grandMonth + '\n\n';
+
+    text += '🏆 *TOP CONTRIBUTORS (all your groups)*\n\n';
+    if (groupIds.length > 0) {
       const topResult = await pool.query(
         `SELECT ma.inviter_telegram_id, COUNT(*) AS cnt
          FROM member_additions ma
@@ -1502,61 +1608,32 @@ bot.on('callback_query', async (ctx) => {
          LIMIT 3`,
         [groupIds]
       );
-      topContributors = topResult.rows;
-
-      // Default target: most common target_additions across managed groups
-      const targetResult = await pool.query(
-        `SELECT target_additions, COUNT(*) AS cnt
-         FROM group_settings
-         WHERE group_id = ANY($1)
-         GROUP BY target_additions
-         ORDER BY cnt DESC, target_additions ASC
-         LIMIT 1`,
-        [groupIds]
-      );
-      if (targetResult.rows.length > 0) {
-        defaultTarget = targetResult.rows[0].target_additions;
-      }
-    }
-
-    // Build message
-    let text = '🇪🇹 *ETHIBOOST | ADMIN DASHBOARD*\n\n';
-    text += '👋 Welcome, Admin!\n\n';
-    text += '📊 *YOUR BOT STATISTICS* (across your ' + totalGroups + ' group(s))\n\n';
-    text += '👥 Total Managed Groups: ' + totalGroups + '\n';
-    text += '➕ Total Members Added: ' + totalMembersAdded + '\n';
-    text += '⚡ Active Contributors: ' + activeContributors + '\n';
-    text += '🎯 Default Member Add Target: ' + defaultTarget + '\n\n';
-
-    text += '🏆 *TOP CONTRIBUTORS*\n\n';
-    if (topContributors.length > 0) {
-      const medals = ['🥇', '🥈', '🥉'];
-      for (let i = 0; i < topContributors.length; i++) {
-        const c = topContributors[i];
-        const userRow = await pool.query(
-          'SELECT username, first_name, last_name FROM users WHERE telegram_id = $1',
-          [c.inviter_telegram_id]
-        );
-        let name = 'User ' + c.inviter_telegram_id;
-        if (userRow.rows.length > 0) {
-          const u = userRow.rows[0];
-          if (u.username) {
-            name = '@' + u.username;
-          } else {
-            const n = [u.first_name, u.last_name].filter(Boolean).join(' ').trim();
-            name = n || ('User ' + c.inviter_telegram_id);
+      if (topResult.rows.length > 0) {
+        const medals = ['🥇', '🥈', '🥉'];
+        for (let i = 0; i < topResult.rows.length; i++) {
+          const c = topResult.rows[i];
+          const userRow = await pool.query(
+            'SELECT username, first_name, last_name FROM users WHERE telegram_id = $1',
+            [c.inviter_telegram_id]
+          );
+          let name = 'User ' + c.inviter_telegram_id;
+          if (userRow.rows.length > 0) {
+            const u = userRow.rows[0];
+            if (u.username) {
+              name = '@' + u.username;
+            } else {
+              const n = [u.first_name, u.last_name].filter(Boolean).join(' ').trim();
+              name = n || ('User ' + c.inviter_telegram_id);
+            }
           }
+          text += medals[i] + ' ' + name + ' — ' + c.cnt + ' members\n';
         }
-        text += medals[i] + ' ' + name + ' — ' + c.cnt + ' members\n';
+      } else {
+        text += 'No contributors yet.\n';
       }
     } else {
       text += 'No contributors yet.\n';
     }
-
-    text += '\n📈 *COMMUNITY GROWTH*\n';
-    text += '- Today: ' + todayAdded + ' members\n';
-    text += '- This Week: ' + weekAdded + ' members\n';
-    text += '- This Month: ' + monthAdded + ' members\n';
 
     await ctx.editMessageText(text, {
       parse_mode: 'Markdown',
