@@ -1033,27 +1033,56 @@ bot.command('start', async (ctx) => {
       await ctx.reply('🇪🇹 *EthiBoost | GROUP CONTROL CENTER*\n\n👋 *Welcome, Admin!*\n\nYou are not an admin of any groups yet. Add me to a group and make me administrator to get started.', { parse_mode: 'Markdown' });
       return;
     }
-    // Pagination: show 8 groups per page
-    const page = 0;
-    const perPage = 8;
-    const totalPages = Math.ceil(adminGroups.length / perPage);
-    const paginated = adminGroups.slice(page * perPage, (page + 1) * perPage);
+
+    // Get total groups count globally (for all users)
+    const totalGroupsGlobal = await getTotalGroupsCount();
+
+    if (isSuperAdmin(ctx.from.id)) {
+      // Super admin view: show all groups + owner options
+      const page = 0;
+      const perPage = 8;
+      const totalPages = Math.ceil(adminGroups.length / perPage);
+      const paginated = adminGroups.slice(page * perPage, (page + 1) * perPage);
+      let text = '🇪🇹 *EthiBoost | GROUP CONTROL CENTER*\n\n';
+      text += '👋 *Welcome, Owner!*\n\n';
+      text += 'Manage and configure your Telegram communities from one place.\n\n';
+      text += '👇 *SELECT A GROUP TO MANAGE:*\n';
+      const keyboard = [];
+      for (const g of paginated) {
+        keyboard.push([{ text: '👥 ' + escapeMd(g.title), callback_data: 'selectgroup:' + g.telegram_id }]);
+      }
+      const actionRow = [];
+      if (totalPages > 1) {
+        actionRow.push({ text: '➡️ Next', callback_data: 'groups_page:1' });
+      }
+      actionRow.push({ text: '📊 My Dashboard', callback_data: 'menu_dashboard' });
+      actionRow.push({ text: '👑 Owner Dashboard', callback_data: 'menu_owner_dashboard' });
+      if (actionRow.length > 0) keyboard.push(actionRow);
+      keyboard.push([{ text: '➕ Add Another Group', callback_data: 'menu_addgroup' }]);
+      keyboard.push([{ text: 'ℹ️ Help & Instructions', callback_data: 'menu_help' }]);
+      keyboard.push([{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]);
+      await ctx.reply(text, {
+        parse_mode: 'Markdown',
+        reply_markup: { inline_keyboard: keyboard }
+      });
+      return;
+    }
+
+    // Group creator view: show only their own groups + global total
     let text = '🇪🇹 *EthiBoost | GROUP CONTROL CENTER*\n\n';
-    text += '👋 *Welcome, Admin!*\n\n';
-    text += 'Manage and configure your Telegram communities from one place.\n\n';
-    text += '👇 *SELECT A GROUP TO MANAGE:*\n';
+    text += '👋 *Welcome, Group Creator!*\n\n';
+    text += '👥 *Your Groups:* ' + adminGroups.length + '\n';
+    text += '🌍 *Total Groups Using EthioBoost:* ' + totalGroupsGlobal + '\n\n';
+    text += 'Manage your group settings below:\n';
+
     const keyboard = [];
-    for (const g of paginated) {
+    for (const g of adminGroups.slice(0, 5)) {
       keyboard.push([{ text: '👥 ' + escapeMd(g.title), callback_data: 'selectgroup:' + g.telegram_id }]);
     }
-    // Action buttons
-    const actionRow = [];
-    if (totalPages > 1) {
-      actionRow.push({ text: '➡️ Next', callback_data: 'groups_page:1' });
+    if (adminGroups.length > 5) {
+      text += '\n... and ' + (adminGroups.length - 5) + ' more group(s)\n';
     }
-    actionRow.push({ text: '📊 My Dashboard', callback_data: 'menu_dashboard' });
-    if (actionRow.length > 0) keyboard.push(actionRow);
-    keyboard.push([{ text: '➕ Add Another Group', callback_data: 'menu_addgroup' }]);
+    keyboard.push([{ text: '📊 My Dashboard', callback_data: 'menu_dashboard' }]);
     keyboard.push([{ text: 'ℹ️ Help & Instructions', callback_data: 'menu_help' }]);
     keyboard.push([{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]);
     await ctx.reply(text, {
