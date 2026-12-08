@@ -1910,30 +1910,22 @@ bot.on('new_chat_members', async (ctx) => {
       if (memberExempt) {
         await setVerified(g.id, member.id, true);
         await setAdditionsCompleted(g.id, member.id, true);
-        try {
-          await ctx.telegram.sendMessage(member.id, 'Welcome ' + (member.first_name || 'there') + '! You are exempt from verification.');
-        } catch (e) {}
+        // No welcome DM on join - notification sent only when user tries to chat
       } else if (memberReq <= 0) {
         // Force-add requirement disabled for this member - no restriction
         await setAdditionsCompleted(g.id, member.id, true);
-        try {
-          await ctx.telegram.sendMessage(member.id, 'Welcome ' + (member.first_name || 'there') + '! You can now send messages in this group.');
-        } catch (e) {}
+        // No welcome DM on join - notification sent only when user tries to chat
       } else {
         const currentCount = await getAdditionCount(g.id, member.id);
         if (currentCount >= memberReq) {
           // Already met the requirement (e.g. rejoining member with history)
           await setAdditionsCompleted(g.id, member.id, true);
-          try {
-            await ctx.telegram.sendMessage(member.id, 'Welcome ' + (member.first_name || 'there') + '! You already met the invitation requirement (' + currentCount + '/' + memberReq + '). You can send messages.');
-          } catch (e) {}
+          // No welcome DM on join - notification sent only when user tries to chat
         } else {
           await restrictUserNow(g.id, member.id);
           await setAdditionsCompleted(g.id, member.id, false);
           const remaining = Math.max(0, memberReq - currentCount);
-          try {
-            await ctx.telegram.sendMessage(member.id, 'Welcome ' + (member.first_name || 'there') + '! You are restricted until you directly add ' + memberReq + ' new member(s). Progress: ' + currentCount + '/' + memberReq + '. Remaining: ' + remaining + '.');
-          } catch (e) {}
+          // No welcome DM on join - notification sent only when user tries to chat
         }
       }
       await logActivity(g.id, adder ? adder.id : null, 'new_member_join', 'New member ' + member.id + ' joined, counted=' + counted);
