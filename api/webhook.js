@@ -828,13 +828,17 @@ async function getUserAdminGroups(uid) {
     for (const row of r.rows) {
       try {
         const m = await bot.telegram.getChatMember(row.telegram_id, uid);
+        console.log('getChatMember:', row.title, row.telegram_id, 'user:', uid, 'status:', m.status);
         if (m.status === 'creator' || m.status === 'administrator') {
           adminGroups.push(row);
         }
-      } catch (e) {}
+      } catch (e) {
+        console.log('getChatMember failed for group:', row.title, row.telegram_id, 'user:', uid, 'error:', e.message);
+      }
     }
+    console.log('getUserAdminGroups returning', adminGroups.length, 'groups for user', uid);
     return adminGroups;
-  } catch (e) { return []; }
+  } catch (e) { console.error('getUserAdminGroups error:', e.message); return []; }
 }
 
 // Resolve group from DM context - supports optional group_id as first arg
