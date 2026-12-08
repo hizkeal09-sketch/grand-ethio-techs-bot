@@ -621,7 +621,7 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
   if (!raw.startsWith('#') && !raw.startsWith('@')) return false;
 
   // Activation
-  if (/^#start\s+ethio\s+booster$/i.test(raw)) {
+  if (/^#start\s+ethiboost$/i.test(raw)) {
     if (!isStaff) { await replyAdminOnly(ctx); return true; }
     const target = s ? s.target_additions : 5;
     await pool.query(`INSERT INTO member_booster (group_id, is_active, max_add, created_at)
@@ -635,7 +635,7 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
   }
 
   // Guide
-  if (/^#ethio\s+booster$/i.test(raw)) {
+  if (/^#ethiboost$/i.test(raw)) {
     const text = await getMemberBoosterGuide(g.id);
     await safeReply(ctx, text);
     return true;
