@@ -848,6 +848,14 @@ async function getUserAdminGroups(uid) {
   } catch (e) { console.error('getUserAdminGroups error:', e.message); return []; }
 }
 
+// Get total number of registered groups (global count for all users)
+async function getTotalGroupsCount() {
+  try {
+    const r = await pool.query('SELECT COUNT(*) AS cnt FROM groups');
+    return parseInt(r.rows[0].cnt, 10) || 0;
+  } catch (e) { console.error('getTotalGroupsCount error:', e.message); return 0; }
+}
+
 // Resolve group from DM context - supports optional group_id as first arg
 async function resolveDMGroup(ctx, rawArgs) {
   if (!ctx.chat || ctx.chat.type !== 'private') {
@@ -1076,30 +1084,56 @@ bot.on('callback_query', async (ctx) => {
       await ctx.editMessageText('🇪🇹 *EthiBoost | GROUP CONTROL CENTER*\n\n👋 *Welcome, Admin!*\n\nYou are not an admin of any groups yet. Add me to a group and make me administrator to get started.', { parse_mode: 'Markdown' });
       return;
     }
-    // Pagination: show 8 groups per page
-    const page = 0;
-    const perPage = 8;
-    const totalPages = Math.ceil(adminGroups.length / perPage);
-    const paginated = adminGroups.slice(page * perPage, (page + 1) * perPage);
+
+    // Get total groups count globally (for all users)
+    const totalGroupsGlobal = await getTotalGroupsCount();
+
+    if (isSuperAdmin(userId)) {
+      // Super admin view: show all groups + owner options
+      const page = 0;
+      const perPage = 8;
+      const totalPages = Math.ceil(adminGroups.length / perPage);
+      const paginated = adminGroups.slice(page * perPage, (page + 1) * perPage);
+      let text = '🇪🇹 *EthiBoost | GROUP CONTROL CENTER*\n\n';
+      text += '👋 *Welcome, Owner!*\n\n';
+      text += 'Manage and configure your Telegram communities from one place.\n\n';
+      text += '👇 *SELECT A GROUP TO MANAGE:*\n';
+      const keyboard = [];
+      for (const g of paginated) {
+        keyboard.push([{ text: '👥 ' + escapeMd(g.title), callback_data: 'selectgroup:' + g.telegram_id }]);
+      }
+      const actionRow = [];
+      if (totalPages > 1) {
+        actionRow.push({ text: '➡️ Next', callback_data: 'groups_page:1' });
+      }
+      actionRow.push({ text: '📊 My Dashboard', callback_data: 'menu_dashboard' });
+      actionRow.push({ text: '👑 Owner Dashboard', callback_data: 'menu_owner_dashboard' });
+      if (actionRow.length > 0) keyboard.push(actionRow);
+      keyboard.push([{ text: '➕ Add Another Group', callback_data: 'menu_addgroup' }]);
+      keyboard.push([{ text: 'ℹ️ Help & Instructions', callback_data: 'menu_help' }]);
+      keyboard.push([{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]);
+      await ctx.editMessageText(text, {
+        parse_mode: 'Markdown',
+        reply_markup: { inline_keyboard: keyboard }
+      });
+      return;
+    }
+
+    // Group creator view: show only their own groups + global total
     let text = '🇪🇹 *EthiBoost | GROUP CONTROL CENTER*\n\n';
-    text += '👋 *Welcome, Admin!*\n\n';
-    text += 'Manage and configure your Telegram communities from one place.\n\n';
-    text += '👇 *SELECT A GROUP TO MANAGE:*\n';
+    text += '👋 *Welcome, Group Creator!*\n\n';
+    text += '👥 *Your Groups:* ' + adminGroups.length + '\n';
+    text += '🌍 *Total Groups Using EthioBoost:* ' + totalGroupsGlobal + '\n\n';
+    text += 'Manage your group settings below:\n';
+
     const keyboard = [];
-    for (const g of paginated) {
+    for (const g of adminGroups.slice(0, 5)) {
       keyboard.push([{ text: '👥 ' + escapeMd(g.title), callback_data: 'selectgroup:' + g.telegram_id }]);
     }
-    // Action buttons
-    const actionRow = [];
-    if (totalPages > 1) {
-      actionRow.push({ text: '➡️ Next', callback_data: 'groups_page:1' });
+    if (adminGroups.length > 5) {
+      text += '\n... and ' + (adminGroups.length - 5) + ' more group(s)\n';
     }
-    actionRow.push({ text: '📊 My Dashboard', callback_data: 'menu_dashboard' });
-    if (isSuperAdmin(userId)) {
-      actionRow.push({ text: '👑 Owner Dashboard', callback_data: 'menu_owner_dashboard' });
-    }
-    if (actionRow.length > 0) keyboard.push(actionRow);
-    keyboard.push([{ text: '➕ Add Another Group', callback_data: 'menu_addgroup' }]);
+    keyboard.push([{ text: '📊 My Dashboard', callback_data: 'menu_dashboard' }]);
     keyboard.push([{ text: 'ℹ️ Help & Instructions', callback_data: 'menu_help' }]);
     keyboard.push([{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]);
     await ctx.editMessageText(text, {
@@ -1481,6 +1515,7 @@ bot.on('callback_query', async (ctx) => {
       const adminGroups = await getUserAdminGroups(userId);
       const groupIds = adminGroups.map((g) => g.id);
       let totalGroups = adminGroups.length;
+      const totalGroupsGlobal = await getTotalGroupsCount();
 
       // Date ranges for stats
       const now = new Date();
@@ -1513,9 +1548,25 @@ bot.on('callback_query', async (ctx) => {
         const grandWeek = parseInt(stats.week_added, 10) || 0;
         const grandMonth = parseInt(stats.month_added, 10) || 0;
 
-        let text = '🇪🇹 *ETHIBOOST | ADMIN DASHBOARD*\n\n';
-        text += '👋 Welcome, Admin!\n\n';
-        text += '📊 *YOUR GROUP STATISTICS*\n\n';
+        if (isSuperAdmin(userId)) {
+          text = '🇪🇹 *ETHIBOOTH | OWNER DASHBOARD*\n\n';
+          text += '👋 Welcome, Owner!\n\n';
+          text += '📊 *PLATFORM STATISTICS*\n\n';
+          text += '👥 Total Groups: ' + totalGroups + '\n';
+          text += '👤 Total Contributors: ' + grandTotalContributors + '\n';
+          text += '➕ Members Added: ' + grandTotalAdded + '\n';
+          text += '📅 Today: ' + grandToday + ' | Week: ' + grandWeek + ' | Month: ' + grandMonth + '\n\n';
+
+          dashboardKeyboard = {
+            inline_keyboard: [
+              [{ text: '🏆 Full Leaderboard', callback_data: 'menu_leaderboard' }],
+              [{ text: '👥 Manage Groups', callback_data: 'menu_main' }],
+              [{ text: '🔄 Refresh Dashboard', callback_data: 'menu_dashboard' }],
+              [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
+            ]
+          };
+        } else {
+          text = '';
 
         if (totalGroups === 1) {
           const g = adminGroups[0];
@@ -1556,7 +1607,9 @@ bot.on('callback_query', async (ctx) => {
           text += '👥 Group: ' + escapeMd(g.title) + '\n';
           text += '➕ Members Added: ' + gAdded + '\n';
           text += '🎯 Add Target: ' + gTargetVal + '\n';
-          text += '🏆 Top Contributor: ' + escapeMd(gTopName) + ' (' + gTopCnt + ')\n\n';
+          text += '🏆 Top Contributor: ' + escapeMd(gTopName) + ' (' + gTopCnt + ')\n';
+          text += '📅 Today: ' + gTodayCnt + ' | Week: ' + gWeekCnt + ' | Month: ' + gMonthCnt + '\n\n';
+          text += '🌍 *Total Groups Using EthioBoost:* ' + totalGroupsGlobal + '\n\n';
         } else {
           text += 'You manage ' + totalGroups + ' group(s):\n\n';
           for (const g of adminGroups.slice(0, 5)) {
@@ -1576,24 +1629,18 @@ bot.on('callback_query', async (ctx) => {
           if (totalGroups > 5) {
             text += '... and ' + (totalGroups - 5) + ' more group(s)\n';
           }
-          text += '\n';
+          text += '\n🌍 *Total Groups Using EthioBoost:* ' + totalGroupsGlobal + '\n\n';
         }
-
-        text += '📈 *GRAND TOTALS*\n';
-        text += '➕ Members Added: ' + grandTotalAdded + '\n';
-        text += '⚡ Contributors: ' + grandTotalContributors + '\n';
-        text += '📅 Today: ' + grandToday + ' | Week: ' + grandWeek + ' | Month: ' + grandMonth + '\n\n';
 
         dashboardText = text;
         dashboardKeyboard = {
           inline_keyboard: [
-            [{ text: '🏆 Full Leaderboard', callback_data: 'menu_leaderboard' }],
-            [{ text: '👥 Manage Groups', callback_data: 'menu_main' }],
             [{ text: '🔄 Refresh Dashboard', callback_data: 'menu_dashboard' }],
             [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
           ]
         };
       }
+    }
     } catch (buildErr) {
       console.error('dashboard build error:', buildErr.message);
       dashboardText = '⚠️ Error loading dashboard. Please try again.';
