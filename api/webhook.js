@@ -1818,6 +1818,124 @@ bot.on('callback_query', async (ctx) => {
       );
       const membersAddedToday = parseInt(mtResult.rows[0].cnt, 10) || 0;
       let botStatus = '🟢 Online';
+      try { await bot.telegram.getMe(); } catch (e) { botStatus = '🔴 Offline: ' + e.message; }
+      let databaseStatus = '🟢 Connected';
+      const text = '🇪🇹 *ETHIBOOST – OWNER DASHBOARD*\n\n'
+        + '👑 Welcome, Owner!\n\n'
+        + '📊 *PLATFORM OVERVIEW* (all ' + totalGroups + ' group(s) platform-wide)*\n\n'
+        + '👥 Total Registered Groups: ' + totalGroups + '\n'
+        + '🟢 Active Groups: ' + activeGroups + '\n'
+        + '👤 Total Unique Contributors: ' + totalContributors + '\n'
+        + '➕ Total Members Added: ' + totalMembersAdded + '\n\n'
+        + '📈 *RECENT ACTIVITY*\n\n'
+        + '🆕 Groups Registered Today: ' + groupsToday + '\n'
+        + '📅 Groups Registered This Month: ' + groupsThisMonth + '\n'
+        + '➕ Members Added Today: ' + membersAddedToday + '\n\n'
+        + '⚙️ *SYSTEM STATUS*\n\n'
+        + '🤖 Bot Status: ' + botStatus + '\n'
+        + '🗄 Database Status: ' + databaseStatus;
+      await ctx.editMessageText(text, {
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '🔄 Refresh Dashboard', callback_data: 'menu_owner_dashboard' }],
+            [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
+          ]
+        }
+      });
+    } catch (e) {
+      console.error('owner dashboard error:', e.message);
+      await ctx.answerCbQuery('Error loading owner dashboard: ' + e.message);
+    }
+    return;
+  }
+
+  if (data === 'menu_leaderboard') {
+    const adminGroups = await getUserAdminGroups(userId);
+    const groupIds = adminGroups.map((g) => g.id);
+    let rows = [];
+    if (groupIds.length > 0) {
+      const result = await pool.query(
+        `SELECT ma.inviter_telegram_id AS uid, COUNT(*) AS cnt,
+          MAX(u.username) AS username, MAX(u.first_name) AS first_name, MAX(u.last_name) AS last_name
+         FROM member_additions ma
+         LEFT JOIN users u ON u.telegram_id = ma.inviter_telegram_id
+         WHERE ma.group_id = ANY($1) AND ma.is_valid = TRUE
+           AND ma.inviter_telegram_id <> ma.added_member_telegram_id
+         GROUP BY ma.inviter_telegram_id
+         ORDER BY cnt DESC, ma.inviter_telegram_id ASC
+         LIMIT 50`,
+        [groupIds]
+      );
+      rows = result.rows.map((row) => ({ ...row, cnt: parseInt(row.cnt, 10) || 0 }));
+    }
+
+    let text = '🏆 *FULL LEADERBOARD - ALL MANAGED GROUPS*\n\n';
+    text += 'Top 50 contributors across your groups:\n\n';
+    if (rows.length === 0) {
+      text += 'No invitation records yet.';
+    } else {
+      const medals = ['🥇', '🥈', '🥉'];
+      rows.forEach((row, i) => {
+        let name = row.username ? '@' + row.username
+          : ((row.first_name || '') + ' ' + (row.last_name || '')).trim() || ('User ' + row.uid);
+        const rank = i < 3 ? medals[i] : (i + 1) + '.';
+        text += rank + ' ' + name + ' — ' + row.cnt + '\n';
+      });
+    }
+
+    await ctx.editMessageText(text, {
+      parse_mode: 'Markdown',
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔄 Refresh Leaderboard', callback_data: 'menu_leaderboard' }],
+          [{ text: '⬅️ Back to Dashboard', callback_data: 'menu_dashboard' }]
+        ]
+      }
+    });
+    return;
+  }
+
+  if (data === 'menu_owner_dashboard') {
+    if (!isSuperAdmin(userId)) {
+      await ctx.answerCbQuery('⛔ Owner-only command.');
+      return;
+    }
+    try {
+      const gResult = await pool.query('SELECT COUNT(*) AS cnt FROM groups');
+      const totalGroups = parseInt(gResult.rows[0].cnt, 10) || 0;
+      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      const activeResult = await pool.query(
+        'SELECT COUNT(DISTINCT group_id) AS cnt FROM activity_logs WHERE created_at >= $1',
+        [thirtyDaysAgo]
+      );
+      const activeGroups = parseInt(activeResult.rows[0].cnt, 10) || 0;
+      const cResult = await pool.query(
+        'SELECT COUNT(DISTINCT inviter_telegram_id) AS cnt FROM member_additions WHERE is_valid = TRUE'
+      );
+      const totalContributors = parseInt(cResult.rows[0].cnt, 10) || 0;
+      const mResult = await pool.query(
+        'SELECT COUNT(*) AS cnt FROM member_additions WHERE is_valid = TRUE'
+      );
+      const totalMembersAdded = parseInt(mResult.rows[0].cnt, 10) || 0;
+      const todayStart = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate());
+      const gtResult = await pool.query(
+        'SELECT COUNT(*) AS cnt FROM groups WHERE created_at >= $1',
+        [todayStart]
+      );
+      const groupsToday = parseInt(gtResult.rows[0].cnt, 10) || 0;
+      const monthStart = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      const gmResult = await pool.query(
+        'SELECT COUNT(*) AS cnt FROM groups WHERE created_at >= $1',
+        [monthStart]
+      );
+      const groupsThisMonth = parseInt(gmResult.rows[0].cnt, 10) || 0;
+      const mtResult = await pool.query(
+        'SELECT COUNT(*) AS cnt FROM member_additions WHERE added_at >= $1 AND is_valid = TRUE',
+        [todayStart]
+      );
+      const membersAddedToday = parseInt(mtResult.rows[0].cnt, 10) || 0;
+      let botStatus = '🟢 Online';
       try { await bot.telegram.getMe(); } catch (e) { botStatus = '🔴 Offline'; }
       let databaseStatus = '🟢 Connected';
       const text = '🇪🇹 *ETHIBOOST – OWNER DASHBOARD*\n\n'
