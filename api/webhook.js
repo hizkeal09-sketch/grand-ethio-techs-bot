@@ -1975,7 +1975,7 @@ bot.on('callback_query', async (ctx) => {
   }
 
   if (data === 'menu_help') {
-    await ctx.editMessageText('ℹ️ *Help & Instructions*\n\n1. Add @EthiboostBot to your group\n2. Make it administrator\n3. Use /groups in DM to configure\n4. Select a group to manage settings\n\nNeed help? Contact @EthiboostBot', {
+    await ctx.editMessageText('ℹ️ *Help & Instructions*\n\n1. Add @EthiboostBot to your group\n2. Make it administrator\n3. Use /groups in DM to configure\n4. Select a group to manage settings\n\nNeed help? Contact @EthiotechsBot', {
       parse_mode: 'Markdown',
       reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
     });
