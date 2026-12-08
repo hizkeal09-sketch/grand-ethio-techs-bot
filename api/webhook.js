@@ -829,7 +829,17 @@ async function getUserAdminGroups(uid) {
     // Super admins see all groups without needing individual admin check
     if (isSuperAdmin(uid)) {
       console.log('Super admin detected, returning all', r.rows.length, 'groups');
-      return r.rows;
+      // Deduplicate by telegram_id to avoid showing same group multiple times
+      const seen = new Set();
+      const uniqueRows = [];
+      for (const row of r.rows) {
+        if (!seen.has(row.telegram_id)) {
+          seen.add(row.telegram_id);
+          uniqueRows.push(row);
+        }
+      }
+      console.log('Super admin: unique groups after dedup:', uniqueRows.length);
+      return uniqueRows;
     }
 
     for (const row of r.rows) {
