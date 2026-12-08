@@ -301,7 +301,7 @@ async function isVerificationComplete(gid, uid) {
 }
 
 // ============================================================================
-// Ethiobooster - core helpers
+// EthiBoost - core helpers
 // ============================================================================
 
 // Effective force-add requirement for a user: personal override, else group default.
@@ -485,13 +485,13 @@ async function getMemberBoosterGuide(gid) {
   const active = !!(mb && mb.is_active);
   const val = s ? s.target_additions : 5;
   const status = active ? '✅ Active (All)' : '❌ Inactive (All)';
-  return `〽️ *Group Ethiobooster Status:*
+  return `〽️ *Group EthiBoost Status:*
 ${status}
 
 🔸 *Current Settings:*
 Force Add Value: ${val}
 
-🔸 *What is Ethiobooster?*
+🔸 *What is EthiBoost?*
 
 Member Booster is a free group-growth feature that helps Telegram communities increase their membership.
 
@@ -2218,7 +2218,7 @@ bot.on('text', async (ctx) => {
     const isAdmin = await isAdminCheck(ctx.from.id, g.telegram_id);
     const isSuper = isSuperAdmin(ctx.from.id);
 
-    // Ethiobooster commands (admin ops checked inside)
+    // EthiBoost commands (admin ops checked inside)
     if (ctx.message.text && /^[#@]/.test(ctx.message.text.trim())) {
       const handled = await handleMemberBoosterCommand(ctx, g, s, isAdmin || isSuper);
       if (handled) return;
