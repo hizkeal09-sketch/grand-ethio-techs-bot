@@ -501,7 +501,7 @@ It provides an easy way for Telegram groups to grow their communities organicall
 
 *To activate this system, send the following command in your group:*
 
-\`#start Ethio Member Booster\`
+\`#start EthiBoost\`
 
 🔸 *List of Commands*
 
@@ -523,7 +523,7 @@ It provides an easy way for Telegram groups to grow their communities organicall
 
 ▫️ *Other Commands*
 
-\`#Ethio Techs Member Booster\` - Display the Member Booster guide.
+\`#EthiBoost\` - Display the Member Booster guide.
 
 \`#top\` - Display the Top 50 users based on lifetime invitations.
 
@@ -621,7 +621,7 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
   if (!raw.startsWith('#') && !raw.startsWith('@')) return false;
 
   // Activation
-  if (/^#start\s+ethio\s+member\s+booster$/i.test(raw)) {
+  if (/^#start\s+ethio\s+booster$/i.test(raw)) {
     if (!isStaff) { await replyAdminOnly(ctx); return true; }
     const target = s ? s.target_additions : 5;
     await pool.query(`INSERT INTO member_booster (group_id, is_active, max_add, created_at)
@@ -635,7 +635,7 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
   }
 
   // Guide
-  if (/^#ethio\s+techs\s+member\s+booster$/i.test(raw)) {
+  if (/^#ethio\s+booster$/i.test(raw)) {
     const text = await getMemberBoosterGuide(g.id);
     await safeReply(ctx, text);
     return true;
@@ -737,7 +737,7 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
     return true;
   }
 
-  try { await ctx.reply('Unknown Member Booster command. Try: #add, #max, #free, ##free, #zero, ##max, #top, #top24, #Ethio Techs Member Booster'); } catch (e) {}
+  try { await ctx.reply('Unknown Member Booster command. Try: #add, #max, #free, ##free, #zero, ##max, #top, #top24, #EthiBoost'); } catch (e) {}
   return true;
 }
 
