@@ -2433,10 +2433,8 @@ bot.on('text', async (ctx) => {
             console.error('Member Booster: recordBoosterNotification failed:', e.message);
           }
         }
-        // Also send a DM so the user always receives it
-        try {
-          await ctx.telegram.sendMessage(ctx.from.id, notification);
-        } catch (e) {}
+        // Removed DM notification to avoid sending to admin
+        // Group notification already informs the restricted user
       }
     }
   } catch (err) { console.error('text handler error:', err.message); }
