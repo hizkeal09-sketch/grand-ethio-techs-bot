@@ -825,6 +825,13 @@ async function getUserAdminGroups(uid) {
   try {
     const r = await pool.query('SELECT id, telegram_id, title FROM groups ORDER BY title');
     const adminGroups = [];
+
+    // Super admins see all groups without needing individual admin check
+    if (isSuperAdmin(uid)) {
+      console.log('Super admin detected, returning all', r.rows.length, 'groups');
+      return r.rows;
+    }
+
     for (const row of r.rows) {
       try {
         const m = await bot.telegram.getChatMember(row.telegram_id, uid);
