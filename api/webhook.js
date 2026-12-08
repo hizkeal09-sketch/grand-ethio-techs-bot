@@ -826,23 +826,13 @@ async function getUserAdminGroups(uid) {
     const r = await pool.query('SELECT id, telegram_id, title FROM groups ORDER BY title');
     const adminGroups = [];
 
-    // Super admins see all groups without needing individual admin check
-    if (isSuperAdmin(uid)) {
-      console.log('Super admin detected, returning all', r.rows.length, 'groups');
-      // Deduplicate by telegram_id to avoid showing same group multiple times
-      const seen = new Set();
-      const uniqueRows = [];
-      for (const row of r.rows) {
-        if (!seen.has(row.telegram_id)) {
-          seen.add(row.telegram_id);
-          uniqueRows.push(row);
-        }
-      }
-      console.log('Super admin: unique groups after dedup:', uniqueRows.length);
-      return uniqueRows;
-    }
-
+    // All users (including super admins) only see groups where they're actually admin
+    const seen = new Set();
     for (const row of r.rows) {
+      // Deduplicate by telegram_id
+      if (seen.has(row.telegram_id)) continue;
+      seen.add(row.telegram_id);
+
       try {
         const m = await bot.telegram.getChatMember(row.telegram_id, uid);
         console.log('getChatMember:', row.title, row.telegram_id, 'user:', uid, 'status:', m.status);
