@@ -338,7 +338,7 @@ function getUserName(u) {
   if (!u) return 'Unknown';
   if (u.username) return '@' + u.username;
   const n = [u.first_name, u.last_name].filter(Boolean).join(' ').trim();
-  return n || ('User ' + (u.id || '?'));
+  return n || ('User ' + (u.telegram_id || u.id || '?'));
 }
 
 async function recordBoosterNotification(gid, messageId, uid) {
@@ -1625,7 +1625,7 @@ bot.on('callback_query', async (ctx) => {
             'SELECT username, first_name, last_name FROM users WHERE telegram_id = $1',
             [c.inviter_telegram_id]
           );
-            let name = getUserName(uRow.rows[0]);
+            let name = getUserName(userRow.rows[0]);
             text += medals[i] + ' ' + escapeMd(name) + ' — ' + c.cnt + ' members\n';
         }
       } else {
