@@ -1060,7 +1060,6 @@ bot.command('start', async (ctx) => {
       if (actionRow.length > 0) keyboard.push(actionRow);
       keyboard.push([{ text: '➕ Add Another Group', callback_data: 'menu_addgroup' }]);
       keyboard.push([{ text: 'ℹ️ Help & Instructions', callback_data: 'menu_help' }]);
-      keyboard.push([{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]);
       await ctx.reply(text, {
         parse_mode: 'Markdown',
         reply_markup: { inline_keyboard: keyboard }
@@ -1084,7 +1083,6 @@ bot.command('start', async (ctx) => {
     }
     keyboard.push([{ text: '📊 My Dashboard', callback_data: 'menu_dashboard' }]);
     keyboard.push([{ text: 'ℹ️ Help & Instructions', callback_data: 'menu_help' }]);
-    keyboard.push([{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]);
     await ctx.reply(text, {
       parse_mode: 'Markdown',
       reply_markup: { inline_keyboard: keyboard }
