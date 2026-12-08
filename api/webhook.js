@@ -1557,8 +1557,8 @@ bot.on('callback_query', async (ctx) => {
         dashboardKeyboard = {
           inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]]
         };
-      } else {
-        // Fetch all stats in one query where possible
+      } else if (isSuperAdmin(userId)) {
+        // Owner view: platform-wide stats
         const statsResult = await pool.query(
           `SELECT
             COUNT(*) AS total_additions,
@@ -1577,25 +1577,25 @@ bot.on('callback_query', async (ctx) => {
         const grandWeek = parseInt(stats.week_added, 10) || 0;
         const grandMonth = parseInt(stats.month_added, 10) || 0;
 
-        if (isSuperAdmin(userId)) {
-          text = '🇪🇹 *ETHIBOOTH | OWNER DASHBOARD*\n\n';
-          text += '👋 Welcome, Owner!\n\n';
-          text += '📊 *PLATFORM STATISTICS*\n\n';
-          text += '👥 Total Groups: ' + totalGroups + '\n';
-          text += '👤 Total Contributors: ' + grandTotalContributors + '\n';
-          text += '➕ Members Added: ' + grandTotalAdded + '\n';
-          text += '📅 Today: ' + grandToday + ' | Week: ' + grandWeek + ' | Month: ' + grandMonth + '\n\n';
+        dashboardText = '🇪🇹 *ETHIBOOTH | OWNER DASHBOARD*\n\n';
+        dashboardText += '👋 Welcome, Owner!\n\n';
+        dashboardText += '📊 *PLATFORM STATISTICS*\n\n';
+        dashboardText += '👥 Total Groups: ' + totalGroups + '\n';
+        dashboardText += '👤 Total Contributors: ' + grandTotalContributors + '\n';
+        dashboardText += '➕ Members Added: ' + grandTotalAdded + '\n';
+        dashboardText += '📅 Today: ' + grandToday + ' | Week: ' + grandWeek + ' | Month: ' + grandMonth + '\n\n';
 
-          dashboardKeyboard = {
-            inline_keyboard: [
-              [{ text: '🏆 Full Leaderboard', callback_data: 'menu_leaderboard' }],
-              [{ text: '👥 Manage Groups', callback_data: 'menu_main' }],
-              [{ text: '🔄 Refresh Dashboard', callback_data: 'menu_dashboard' }],
-              [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
-            ]
-          };
-        } else {
-          text = '';
+        dashboardKeyboard = {
+          inline_keyboard: [
+            [{ text: '🏆 Full Leaderboard', callback_data: 'menu_leaderboard' }],
+            [{ text: '👥 Manage Groups', callback_data: 'menu_main' }],
+            [{ text: '🔄 Refresh Dashboard', callback_data: 'menu_dashboard' }],
+            [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
+          ]
+        };
+      } else {
+        // Group creator view: show only their own groups
+        let text = '';
 
         if (totalGroups === 1) {
           const g = adminGroups[0];
@@ -1633,14 +1633,44 @@ bot.on('callback_query', async (ctx) => {
             }
           }
 
+          const gToday = await pool.query(
+            'SELECT COUNT(*) AS cnt FROM member_additions WHERE group_id = $1 AND added_at >= $2 AND is_valid = TRUE',
+            [gid, todayStart]
+          );
+          const gTodayCnt = parseInt(gToday.rows[0].cnt, 10) || 0;
+
+          const gWeek = await pool.query(
+            'SELECT COUNT(*) AS cnt FROM member_additions WHERE group_id = $1 AND added_at >= $2 AND is_valid = TRUE',
+            [gid, weekStart]
+          );
+          const gWeekCnt = parseInt(gWeek.rows[0].cnt, 10) || 0;
+
+          const gMonth = await pool.query(
+            'SELECT COUNT(*) AS cnt FROM member_additions WHERE group_id = $1 AND added_at >= $2 AND is_valid = TRUE',
+            [gid, monthStart]
+          );
+          const gMonthCnt = parseInt(gMonth.rows[0].cnt, 10) || 0;
+
+          text = '🇪🇹 *ETHIBOOTH | GROUP DASHBOARD*\n\n';
+          text += '👋 Welcome, Group Creator!\n\n';
           text += '👥 Group: ' + escapeMd(g.title) + '\n';
           text += '➕ Members Added: ' + gAdded + '\n';
           text += '🎯 Add Target: ' + gTargetVal + '\n';
           text += '🏆 Top Contributor: ' + escapeMd(gTopName) + ' (' + gTopCnt + ')\n';
           text += '📅 Today: ' + gTodayCnt + ' | Week: ' + gWeekCnt + ' | Month: ' + gMonthCnt + '\n\n';
           text += '🌍 *Total Groups Using EthioBoost:* ' + totalGroupsGlobal + '\n\n';
+
+          dashboardKeyboard = {
+            inline_keyboard: [
+              [{ text: '🔄 Refresh Dashboard', callback_data: 'menu_dashboard' }],
+              [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
+            ]
+          };
         } else {
-          text += 'You manage ' + totalGroups + ' group(s):\n\n';
+          // Multiple groups - show summary list
+          text = '🇪🇹 *ETHIBOOTH | GROUP DASHBOARD*\n\n';
+          text += '👋 Welcome, Group Creator!\n\n';
+          text += '👥 Your Groups (' + totalGroups + '):\n\n';
           for (const g of adminGroups.slice(0, 5)) {
             const gid = g.id;
             const gCount = await pool.query(
@@ -1659,17 +1689,22 @@ bot.on('callback_query', async (ctx) => {
             text += '... and ' + (totalGroups - 5) + ' more group(s)\n';
           }
           text += '\n🌍 *Total Groups Using EthioBoost:* ' + totalGroupsGlobal + '\n\n';
+
+          dashboardKeyboard = {
+            inline_keyboard: [
+              [{ text: '🔄 Refresh Dashboard', callback_data: 'menu_dashboard' }],
+              [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
+            ]
+          };
         }
 
         dashboardText = text;
-        dashboardKeyboard = {
-          inline_keyboard: [
-            [{ text: '🔄 Refresh Dashboard', callback_data: 'menu_dashboard' }],
-            [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
-          ]
-        };
       }
-    }
+
+      dashboardKeyboard = dashboardKeyboard || {
+        inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]]
+      };
+
     } catch (buildErr) {
       console.error('dashboard build error:', buildErr.message);
       dashboardText = '⚠️ Error loading dashboard. Please try again.';
