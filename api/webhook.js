@@ -1822,7 +1822,7 @@ bot.on('callback_query', async (ctx) => {
       let databaseStatus = '🟢 Connected';
       const text = '🇪🇹 *ETHIBOOST – OWNER DASHBOARD*\n\n'
         + '👑 Welcome, Owner!\n\n'
-        + '📊 *PLATFORM OVERVIEW* (all ' + totalGroups + ' group(s) platform-wide)*\n\n'
+        + '📊 *PLATFORM OVERVIEW* (all ' + totalGroups + ' group(s) platform-wide)\n\n'
         + '👥 Total Registered Groups: ' + totalGroups + '\n'
         + '🟢 Active Groups: ' + activeGroups + '\n'
         + '👤 Total Unique Contributors: ' + totalContributors + '\n'
