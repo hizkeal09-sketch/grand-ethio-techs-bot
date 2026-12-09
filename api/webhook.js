@@ -2389,6 +2389,7 @@ bot.on('text', async (ctx) => {
     if (!complete) {
       const mb = await getMemberBooster(g.id);
       const target = await getForceAddRequirement(g.id, ctx.from.id, s);
+      console.log('Member Booster debug:', 'gid=' + g.id, 'uid=' + ctx.from.id, 'mb.is_active=' + (mb ? mb.is_active : null), 'target=' + target, 'req>0=' + (target > 0));
       // Only enforce Member Booster restriction when booster is active and requirement > 0
       if (mb && mb.is_active && target > 0) {
         let deleted = false;
