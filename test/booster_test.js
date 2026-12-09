@@ -118,20 +118,20 @@ async function main() {
   await setup();
 
   // ---- A. Activation ------------------------------------------------------
-  console.log('\nA. #start Ethio Member Booster');
+  console.log('\nA. #start EthiBoost');
   {
-    let r = await run('#start Ethio Member Booster', { staff: true });
+    let r = await run('#start EthiBoost', { staff: true });
     check('command handled', r.handled === true);
     let mb = await pool.query('SELECT * FROM member_booster WHERE group_id = $1', [g1.id]);
     check('activation row created', mb.rows.length === 1);
     check('is_active = true', mb.rows[0] && mb.rows[0].is_active === true);
     check('confirm sent to admin', /activated/i.test(r.ctx.last()));
 
-    r = await run('#start Ethio Member Booster', { staff: true });
+    r = await run('#start EthiBoost', { staff: true });
     mb = await pool.query('SELECT * FROM member_booster WHERE group_id = $1', [g1.id]);
     check('no duplicate records on re-activation', mb.rows.length === 1, mb.rows.length);
 
-    r = await run('#start Ethio Member Booster', { staff: false, from: MEMBER });
+    r = await run('#start EthiBoost', { staff: false, from: MEMBER });
     check('non-admin activation rejected', /administrator/i.test(r.ctx.last()), r.ctx.last());
   }
 
@@ -185,14 +185,14 @@ async function main() {
   }
 
   // ---- C. Guide -----------------------------------------------------------
-  console.log('\nC. #Ethio Techs Member Booster guide');
+  console.log('\nC. #EthiBoost guide');
   {
-    let r = await run('#Ethio Techs Member Booster', { staff: true });
+    let r = await run('#EthiBoost', { staff: true });
     const t = r.ctx.last();
     check('guide handled', r.handled === true);
     check('shows real force-add value (5)', /Force Add Value: 5/.test(t), t.slice(0, 200));
-    check('shows real activation status', /Group Ethio Techs Member Booster Status/.test(t) && /✅ Active \(All\)/.test(t));
-    check('has #start command', /#start Ethio Member Booster/.test(t));
+    check('shows real activation status', /Group EthiBoost Status/.test(t) && /✅ Active \(All\)/.test(t));
+    check('has #start command', /#start EthiBoost/.test(t));
     check('has #add / #max', /#add 5/.test(t) && /#max 0/.test(t));
     check('has user commands', /#free/.test(t) && /##free/.test(t) && /#zero/.test(t) && /##max/.test(t));
     check('has #top and #top24', /#top\b/.test(t) && /#top24/.test(t));
@@ -200,10 +200,10 @@ async function main() {
     check('no unimplemented command text', !/Set a custom force-add requirement for the user/.test(t));
     check('no unrelated commands', !/#warn|#mute|#ban\b/.test(t));
 
-    r = await run('#Ethio Techs Member Booster', { staff: false, from: MEMBER });
+    r = await run('#EthiBoost', { staff: false, from: MEMBER });
     check('non-admin may read guide', r.handled === true && /Force Add Value/.test(r.ctx.last()));
 
-    r = await run('#ethio techs member booster', { staff: true });
+    r = await run('#ethiboost', { staff: true });
     check('case-insensitive match', r.handled === true && /Force Add Value/.test(r.ctx.last()));
   }
 
@@ -366,8 +366,8 @@ async function main() {
     const cnt2 = await _test.getAdditionCount(g2.id, MEMBER.id);
     check('counts do not leak between groups', cnt1 === 0 && cnt2 === 0, cnt1 + '/' + cnt2);
 
-    const r1 = await run('#Ethio Techs Member Booster', { staff: true, g: g1, s: s1 });
-    const r2 = await run('#Ethio Techs Member Booster', { staff: true, g: g2, s: s2 });
+    const r1 = await run('#EthiBoost', { staff: true, g: g1, s: s1 });
+    const r2 = await run('#EthiBoost', { staff: true, g: g2, s: s2 });
     check('g1 guide: Active + 7', /✅ Active \(All\)/.test(r1.ctx.last()) && /Force Add Value: 7/.test(r1.ctx.last()));
     check('g2 guide: Inactive + 5', /❌ Inactive \(All\)/.test(r2.ctx.last()) && /Force Add Value: 5/.test(r2.ctx.last()),
       r2.ctx.last().split('\n').slice(0, 3).join(' | '));
