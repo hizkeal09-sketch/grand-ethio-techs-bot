@@ -255,6 +255,21 @@ async function isExempt(gid, uid) {
   return r.rows.length > 0;
 }
 
+async function isForceAddExempt(gid, uid) {
+  const r = await pool.query('SELECT 1 FROM member_booster_exemptions WHERE group_id = $1 AND user_telegram_id = $2', [gid, uid]);
+  return r.rows.length > 0;
+}
+
+async function addForceAddExemption(gid, uid) {
+  await pool.query(`INSERT INTO member_booster_exemptions (group_id, user_telegram_id, created_at)
+    VALUES ($1,$2,CURRENT_TIMESTAMP)
+    ON CONFLICT (group_id, user_telegram_id) DO NOTHING`, [gid, uid]);
+}
+
+async function removeForceAddExemption(gid, uid) {
+  await pool.query('DELETE FROM member_booster_exemptions WHERE group_id = $1 AND user_telegram_id = $2', [gid, uid]);
+}
+
 async function ensureVerification(gid, uid) {
   await pool.query(`INSERT INTO verifications (group_id, user_telegram_id, created_at, updated_at)
     VALUES ($1,$2,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
@@ -285,15 +300,21 @@ async function isVerificationComplete(gid, uid) {
   const v = await getVerification(gid, uid);
   let additionsDone = true;
   if (req > 0) {
-    const count = await getAdditionCount(gid, uid);
-    additionsDone = count >= req;
-    try {
-      if (v) {
-        if (v.additions_completed !== additionsDone) await setAdditionsCompleted(gid, uid, additionsDone);
-      } else if (!additionsDone) {
-        await ensureVerification(gid, uid);
-      }
-    } catch (e) {}
+    // Check #max 0 per-user exemption - bypass force-add requirement
+    const isForceAddExemptUser = await isForceAddExempt(gid, uid);
+    if (isForceAddExemptUser) {
+      additionsDone = true;
+    } else {
+      const count = await getAdditionCount(gid, uid);
+      additionsDone = count >= req;
+      try {
+        if (v) {
+          if (v.additions_completed !== additionsDone) await setAdditionsCompleted(gid, uid, additionsDone);
+        } else if (!additionsDone) {
+          await ensureVerification(gid, uid);
+        }
+      } catch (e) {}
+    }
   }
   const ch = s ? s.channel_verification : false;
   if (ch) return additionsDone && !!v && v.channels_subscribed;
@@ -2418,10 +2439,26 @@ bot.on('text', async (ctx) => {
           try {
             const sent = await ctx.reply(notification);
             groupNotifyMsgId = sent.message_id;
+            // Auto-delete notification after 60 seconds
+            setTimeout(async () => {
+              try {
+                await ctx.telegram.deleteMessage(g.telegram_id, sent.message_id);
+              } catch (e) {
+                console.error('Member Booster: auto-delete notification failed:', e.message);
+              }
+            }, 60000);
           } catch (e) {
             try {
               const sent = await ctx.telegram.sendMessage(g.telegram_id, notification);
               groupNotifyMsgId = sent.message_id;
+              // Auto-delete notification after 60 seconds
+              setTimeout(async () => {
+                try {
+                  await ctx.telegram.deleteMessage(g.telegram_id, sent.message_id);
+                } catch (e2) {
+                  console.error('Member Booster: auto-delete notification failed:', e2.message);
+                }
+              }, 60000);
             } catch (e2) {}
           }
         }

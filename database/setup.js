@@ -364,6 +364,18 @@ CREATE TABLE IF NOT EXISTS member_booster_notifications (
 CREATE INDEX IF NOT EXISTS idx_member_booster_notifications_group ON member_booster_notifications(group_id);
 CREATE INDEX IF NOT EXISTS idx_member_booster_notifications_created ON member_booster_notifications(created_at);
 
+-- 27. member_booster_exemptions - per-user force-add exemption (#max 0 on specific user)
+CREATE TABLE IF NOT EXISTS member_booster_exemptions (
+  id SERIAL PRIMARY KEY,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  user_telegram_id BIGINT NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(group_id, user_telegram_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_member_booster_exemptions_group ON member_booster_exemptions(group_id);
+CREATE INDEX IF NOT EXISTS idx_member_booster_exemptions_user ON member_booster_exemptions(user_telegram_id);
+
 -- Index for 24h ranking queries
 CREATE INDEX IF NOT EXISTS idx_member_additions_added_at ON member_additions(added_at);
 CREATE INDEX IF NOT EXISTS idx_member_booster_user_settings_group ON member_booster_user_settings(group_id);
