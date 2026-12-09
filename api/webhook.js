@@ -1940,9 +1940,11 @@ bot.on('new_chat_members', async (ctx) => {
       const svcMap = {};
       svcLocks.forEach(l => { svcMap[l.lock_type] = l.is_locked; });
       const isSelfJoin = ctx.from && newMembers.length > 0 && ctx.from.id === newMembers[0].id;
-      if ((isSelfJoin && svcMap['join_message']) || (!isSelfJoin && svcMap['add_user'])) {
+      // lock welcome = hide join/leave service messages entirely
+      const shouldDeleteSvc = svcMap['welcome'] || (isSelfJoin ? svcMap['join_message'] : svcMap['add_user']);
+      if (shouldDeleteSvc) {
         try { await ctx.deleteMessage(); } catch (e) {}
-        await logActivity(g.id, ctx.from.id, isSelfJoin ? 'lock_join_message' : 'lock_add_user', 'Deleted join/add service message');
+        await logActivity(g.id, ctx.from.id, svcMap['welcome'] ? 'lock_welcome' : (isSelfJoin ? 'lock_join_message' : 'lock_add_user'), 'Deleted join/add service message');
       }
     }
     const adder = ctx.from;
@@ -2011,17 +2013,18 @@ bot.on('left_chat_member', async (ctx) => {
     if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
     await ensureGroup(ctx.chat);
     const leftMember = ctx.message.left_chat_member;
-    if (leftMember && !leftMember.is_bot) {
+    if (leftMember) {
       const g2 = await ensureGroup(ctx.chat);
       const leftLocks = await getAllLocks(g2.id);
       const leftMap = {};
       leftLocks.forEach(l => { leftMap[l.lock_type] = l.is_locked; });
-      if (leftMap['user_left']) {
+      // lock user_left or lock welcome = hide the leave service message
+      if (leftMap['user_left'] || leftMap['welcome']) {
         try { await ctx.deleteMessage(); } catch (e) {}
-        await logActivity(g2.id, leftMember.id, 'lock_user_left', 'Deleted user-left service message');
+        await logActivity(g2.id, leftMember.id, leftMap['welcome'] ? 'lock_welcome' : 'lock_user_left', 'Deleted user-left service message');
         return;
       }
-      await logActivity(g2.id, leftMember.id, 'member_left', 'Member ' + leftMember.id + ' left');
+      if (!leftMember.is_bot) await logActivity(g2.id, leftMember.id, 'member_left', 'Member ' + leftMember.id + ' left');
     }
   } catch (err) { console.error('left_chat_member error:', err.message); }
 });
@@ -2266,6 +2269,42 @@ bot.on('text', async (ctx) => {
       }
     }
   } catch (err) { console.error('text handler error:', err.message); }
+});
+
+// ============================================================================
+// Non-text message locks — bot.on('text') never receives messages without a
+// text field, so file/contact/game/location/sticker/gif/poll (and forwarded
+// media, and bot messages) are enforced here. Same rules as the text handler:
+// admins/super admins bypass locks, per-user timed exceptions are respected.
+// ============================================================================
+
+bot.on('message', async (ctx) => {
+  try {
+    if (!ctx.chat || (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup')) return;
+    if (!ctx.from) return;
+    if (ctx.message.text) return; // text messages are handled by bot.on('text') above
+    if (ctx.message.new_chat_members || ctx.message.left_chat_member) return; // service messages have their own handlers
+    const g = await ensureGroup(ctx.chat);
+    const isAdmin = await isAdminCheck(ctx.from.id, g.telegram_id);
+    if (isAdmin || isSuperAdmin(ctx.from.id)) return;
+    const locks = await getAllLocks(g.id);
+    if (locks.length === 0) return;
+    const lockMap = {};
+    locks.forEach(l => { lockMap[l.lock_type] = l.is_locked; });
+    const userExceptions = await getExceptions(g.id);
+    const userExceptionMap = {};
+    userExceptions.forEach(e => { if (e.user_telegram_id === ctx.from.id) userExceptionMap[e.restriction_type] = true; });
+    const checkLock = (type) => lockMap[type] && !userExceptionMap[type];
+    if (ctx.message.document && checkLock('file')) { try { await ctx.deleteMessage(); } catch (e) {} await logActivity(g.id, ctx.from.id, 'lock_file', 'Deleted file'); return; }
+    if (ctx.message.contact && checkLock('contact')) { try { await ctx.deleteMessage(); } catch (e) {} await logActivity(g.id, ctx.from.id, 'lock_contact', 'Deleted contact'); return; }
+    if (ctx.message.game && checkLock('game')) { try { await ctx.deleteMessage(); } catch (e) {} await logActivity(g.id, ctx.from.id, 'lock_game', 'Deleted game'); return; }
+    if (ctx.message.location && checkLock('location')) { try { await ctx.deleteMessage(); } catch (e) {} await logActivity(g.id, ctx.from.id, 'lock_location', 'Deleted location'); return; }
+    if (ctx.message.sticker && checkLock('sticker')) { try { await ctx.deleteMessage(); } catch (e) {} await logActivity(g.id, ctx.from.id, 'lock_sticker', 'Deleted sticker'); return; }
+    if (ctx.message.animation && checkLock('gif')) { try { await ctx.deleteMessage(); } catch (e) {} await logActivity(g.id, ctx.from.id, 'lock_gif', 'Deleted gif'); return; }
+    if (ctx.message.poll && checkLock('poll')) { try { await ctx.deleteMessage(); } catch (e) {} await logActivity(g.id, ctx.from.id, 'lock_poll', 'Deleted poll'); return; }
+    if (ctx.message.forward_date && checkLock('forward')) { try { await ctx.deleteMessage(); } catch (e) {} await logActivity(g.id, ctx.from.id, 'lock_forward', 'Deleted forwarded media'); return; }
+    if (lockMap['bot'] && ctx.from.is_bot) { try { await ctx.deleteMessage(); } catch (e) {} await logActivity(g.id, ctx.from.id, 'lock_bot', 'Deleted bot message'); return; }
+  } catch (err) { console.error('media lock handler error:', err.message); }
 });
 
 // ============================================================================
