@@ -529,7 +529,7 @@ Send the command followed by the member's @username.
 *Examples:*
 \`#free\` or \`#free @username\`
 \`##free\` or \`##free @username\`
-\`#zero\` or \`#zero @username\`
+\`#reset\` or \`#reset @username\`
 \`##max\` or \`##max @username\`
 
 *Available Commands:*
@@ -538,7 +538,7 @@ Send the command followed by the member's @username.
 
 ▫️ \`##free\` - Remove the member's exemption and restore the applicable force-add requirement.
 
-▫️ \`#zero\` - Apply the group's current custom force-add setting to the member.
+▫️ \`#reset\` - Apply the group's current custom force-add setting to the member.
 
 ▫️ \`##max\` - Restore the member's default group requirement.
 
@@ -681,7 +681,7 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
   const num = numRaw ? parseInt(numRaw, 10) : null;
   const isDouble = prefix.startsWith('##');
 
-  const known = ['add', 'max', 'free', 'zero'];
+  const known = ['add', 'max', 'free', 'reset'];
   if (!known.includes(cmd)) return false;
 
   if (!isStaff) { await replyAdminOnly(ctx); return true; }
@@ -695,7 +695,7 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
     return await setGroupRequirement(ctx, g, s, num);
   }
 
-  // User-target commands: #free, ##free, #zero, ##max
+  // User-target commands: #free, ##free, #reset, ##max
   // ##max with no mention and no reply → show usage example
   if (cmd === 'max' && isDouble && !mentionName && !(ctx.message.reply_to_message && ctx.message.reply_to_message.from)) {
     try { await ctx.reply('Usage: ##max @username\nOr reply to a member\'s message with: ##max\n\nExample: ##max @Polytechs\n\nThis restores the member to the group\'s default requirement.'); } catch (e) {}
@@ -733,7 +733,7 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
     return true;
   }
 
-  if (cmd === 'zero') {
+  if (cmd === 'reset' && !isDouble) {
     const customVal = s ? s.target_additions : 5;
     await setUserCustomMax(g.id, tu.id, customVal);
     await ensureVerification(g.id, tu.id);
@@ -766,7 +766,7 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
     return true;
   }
 
-  try { await ctx.reply('Unknown Member Booster command. Try: #add, #max, #free, ##free, #zero, ##max, #top, #top24, #EthiBoost'); } catch (e) {}
+  try { await ctx.reply('Unknown Member Booster command. Try: #add, #max, #free, ##free, #reset, ##max, #top, #top24, #EthiBoost'); } catch (e) {}
   return true;
 }
 

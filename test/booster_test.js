@@ -194,7 +194,8 @@ async function main() {
     check('shows real activation status', /Group EthiBoost Status/.test(t) && /✅ Active \(All\)/.test(t));
     check('has #start command', /#start EthiBoost/.test(t));
     check('has #add / #max', /#add 5/.test(t) && /#max 0/.test(t));
-    check('has user commands', /#free/.test(t) && /##free/.test(t) && /#zero/.test(t) && /##max/.test(t));
+    check('has user commands', /#free/.test(t) && /##free/.test(t) && /#reset/.test(t) && /##max/.test(t));
+    check('no #zero in guide (renamed to #reset)', !/#zero/.test(t));
     check('has #top and #top24', /#top\b/.test(t) && /#top24/.test(t));
     check('footer present', /Powered by Ethio Techs \| Free for Telegram Communities/.test(t));
     check('no unimplemented command text', !/Set a custom force-add requirement for the user/.test(t));
@@ -265,21 +266,31 @@ async function main() {
     await run('##free', { staff: true, replyTo });
   }
 
-  // ---- E. #zero / ##max ---------------------------------------------------
-  console.log('\nE. #zero / ##max per-user override');
+  // ---- E. #reset / ##max ---------------------------------------------------
+  console.log('\nE. #reset / ##max per-user override');
   {
-    let r = await run('#zero', { staff: true, replyTo });
+    let r = await run('#reset', { staff: true, replyTo });
     let ov = await pool.query('SELECT custom_max FROM member_booster_user_settings WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, MEMBER.id]);
-    check('#zero pins user to group default (5)', ov.rows.length === 1 && ov.rows[0].custom_max === 5, ov.rows[0] && ov.rows[0].custom_max);
-    check('#zero confirms progress', /Progress: 1\/5/.test(r.ctx.last()), r.ctx.last());
+    check('#reset (reply) pins user to group default (5)', ov.rows.length === 1 && ov.rows[0].custom_max === 5, ov.rows[0] && ov.rows[0].custom_max);
+    check('#reset (reply) confirms progress', /Progress: 1\/5/.test(r.ctx.last()), r.ctx.last());
 
     await run('#add 7', { staff: true });
     ov = await pool.query('SELECT custom_max FROM member_booster_user_settings WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, MEMBER.id]);
     check('changing group default does NOT clear the pin', ov.rows.length === 1 && ov.rows[0].custom_max === 5, ov.rows[0] && ov.rows[0].custom_max);
 
-    r = await run('#zero', { staff: true, replyTo });
+    r = await run('#reset', { staff: true, replyTo });
     ov = await pool.query('SELECT custom_max FROM member_booster_user_settings WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, MEMBER.id]);
-    check('#zero re-pins to current default (7)', ov.rows.length === 1 && ov.rows[0].custom_max === 7, ov.rows[0] && ov.rows[0].custom_max);
+    check('#reset (reply) re-pins to current default (7)', ov.rows.length === 1 && ov.rows[0].custom_max === 7, ov.rows[0] && ov.rows[0].custom_max);
+
+    // mention-last form: #reset @username
+    r = await run('#reset @booster_member', { staff: true });
+    ov = await pool.query('SELECT custom_max FROM member_booster_user_settings WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, MEMBER.id]);
+    check('#reset @mention pins to group default (7)', ov.rows.length === 1 && ov.rows[0].custom_max === 7, ov.rows[0] && ov.rows[0].custom_max);
+    check('#reset @mention confirms user + progress', /@booster_member/.test(r.ctx.last()) && /Progress: 1\/7/.test(r.ctx.last()), r.ctx.last());
+
+    // #zero was renamed — must no longer be recognized
+    r = await run('#zero', { staff: true, replyTo });
+    check('#zero no longer recognized (renamed to #reset)', r.handled === false, r.handled);
 
     r = await run('@booster_member ##max', { staff: true });
     ov = await pool.query('SELECT 1 FROM member_booster_user_settings WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, MEMBER.id]);
