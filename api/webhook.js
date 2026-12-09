@@ -1202,14 +1202,15 @@ bot.on('callback_query', async (ctx) => {
       ['sticker','Sticker'],['gif','GIF'],['forward','Forwarded'],['link','Link'],
       ['site','Site'],['at','@ mention'],['welcome','Welcome'],['user_left','User left message'],
       ['join_message','Join message'],['add_user','Add user message'],['bot','Bot'],
-      ['poll','Poll'],['rtl','Right to left languages']
+      ['poll','Poll'],['rtl','right-to-left scripts']
     ];
     let text = 'Below you can see the status of group (lock), you can turn them on or off by clicking on them:\n\n';
     const keyboard = [];
     let row = [];
     for (const [lt, label] of lockTypes) {
       const status = lockMap[lt] ? '✅' : '✖️';
-      const btnText = status + ' lock ' + lt;
+      const displayName = lt === 'rtl' ? 'right-to-left scripts' : lt;
+      const btnText = status + ' lock ' + displayName;
       row.push({ text: btnText, callback_data: 'toggle_lock:' + g.telegram_id + ':' + lt });
       if (row.length === 2) {
         keyboard.push(row);
@@ -1250,14 +1251,15 @@ bot.on('callback_query', async (ctx) => {
       ['sticker','Sticker'],['gif','GIF'],['forward','Forwarded'],['link','Link'],
       ['site','Site'],['at','@ mention'],['welcome','Welcome'],['user_left','User left message'],
       ['join_message','Join message'],['add_user','Add user message'],['bot','Bot'],
-      ['poll','Poll'],['rtl','Right to left languages']
+      ['poll','Poll'],['rtl','right-to-left scripts']
     ];
     let text2 = 'Below you can see the status of group (lock), you can turn them on or off by clicking on them:\n\n';
     const keyboard2 = [];
     let row2 = [];
     for (const [lt, label] of lockTypes2) {
       const status2 = lockMap2[lt] ? '✅' : '✖️';
-      const btnText2 = status2 + ' lock ' + lt;
+      const displayName2 = lt === 'rtl' ? 'right-to-left scripts' : lt;
+      const btnText2 = status2 + ' lock ' + displayName2;
       row2.push({ text: btnText2, callback_data: 'toggle_lock:' + g.telegram_id + ':' + lt });
       if (row2.length === 2) {
         keyboard2.push(row2);
