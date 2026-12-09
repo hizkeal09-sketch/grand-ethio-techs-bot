@@ -423,19 +423,6 @@ async function liftUserRestriction(gid, uid) {
   try {
     const v = await getVerification(gid, uid);
     if (!v || !v.restricted) return false;
-    const tg = await getGroupTelegramId(gid);
-    if (!tg) return false;
-    const perms = await getGroupDefaultPermissions(gid);
-    await bot.telegram.restrictChatMember(tg, uid, {
-      can_send_messages: perms ? perms.can_send_messages !== false : true,
-      can_send_media_messages: perms ? perms.can_send_media_messages !== false : true,
-      can_send_polls: perms ? perms.can_send_polls !== false : true,
-      can_send_other_messages: perms ? perms.can_send_other_messages !== false : true,
-      can_add_web_page_previews: perms ? perms.can_add_web_page_previews !== false : true,
-      can_change_info: perms ? !!perms.can_change_info : false,
-      can_invite_users: perms ? !!perms.can_invite_users : false,
-      can_pin_messages: perms ? !!perms.can_pin_messages : false
-    });
     await pool.query('UPDATE verifications SET restricted = FALSE, updated_at = CURRENT_TIMESTAMP WHERE group_id = $1 AND user_telegram_id = $2', [gid, uid]);
     return true;
   } catch (e) { return false; }
@@ -443,13 +430,8 @@ async function liftUserRestriction(gid, uid) {
 
 async function restrictUserNow(gid, uid) {
   try {
-    const tg = await getGroupTelegramId(gid);
-    if (!tg) return false;
-    await bot.telegram.restrictChatMember(tg, uid, {
-      can_send_messages: false, can_send_media_messages: false, can_send_polls: false,
-      can_send_other_messages: false, can_add_web_page_previews: false,
-      can_change_info: false, can_invite_users: false, can_pin_messages: false
-    });
+    // Do NOT use Telegram's restrictChatMember API - we handle restriction at the bot level
+    // by deleting messages and sending notifications instead
     await pool.query(`INSERT INTO verifications (group_id, user_telegram_id, restricted, created_at, updated_at)
       VALUES ($1,$2,TRUE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
       ON CONFLICT (group_id, user_telegram_id) DO UPDATE SET restricted = TRUE, updated_at = CURRENT_TIMESTAMP`,
