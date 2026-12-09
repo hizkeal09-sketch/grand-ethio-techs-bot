@@ -650,15 +650,17 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
 
   // mention-first form: @username #cmd [n]
   const mMention = raw.match(/^@([A-Za-z0-9_]{4,})\s+(#{1,2})([A-Za-z0-9_]+)(?:\s+(\d{1,5}))?$/);
+  // mention-last form: #cmd @username [n]
+  const mMentionAfter = raw.match(/^(#{1,2})([A-Za-z0-9_]+)\s+@([A-Za-z0-9_]{4,})(?:\s+(\d{1,5}))?$/);
   // plain form: #cmd [n]
   const mPlain = raw.match(/^(#{1,2})([A-Za-z0-9_]+)(?:\s+(\d{1,5}))?$/);
-  if (!mMention && !mPlain) return false;
+  if (!mMention && !mMentionAfter && !mPlain) return false;
 
-  const prefix = mMention ? mMention[2] : mPlain[1];
-  const cmd = (mMention ? mMention[3] : mPlain[2]).toLowerCase();
-  const numRaw = mMention ? mMention[4] : mPlain[3];
+  const prefix = mMention ? mMention[2] : mMentionAfter ? mMentionAfter[2] : mPlain[1];
+  const cmd = (mMention ? mMention[3] : mMentionAfter ? mMentionAfter[2] : mPlain[2]).toLowerCase();
+  const numRaw = mMention ? mMention[4] : mMentionAfter ? mMentionAfter[4] : mPlain[3];
+  const mentionName = mMention ? mMention[1] : mMentionAfter ? mMentionAfter[3] : null;
   const num = numRaw ? parseInt(numRaw, 10) : null;
-  const mentionName = mMention ? mMention[1] : null;
   const isDouble = prefix.startsWith('##');
 
   const known = ['add', 'max', 'free', 'zero'];
