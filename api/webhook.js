@@ -593,9 +593,9 @@ async function resolveTargetUser(ctx, mentionName) {
 
 async function setGroupRequirement(ctx, g, s, n) {
   await pool.query('UPDATE group_settings SET target_additions = $2, updated_at = CURRENT_TIMESTAMP WHERE group_id = $1', [g.id, n]);
-  await pool.query(`INSERT INTO member_booster (group_id, max_add, created_at)
-    VALUES ($1,$2,CURRENT_TIMESTAMP)
-    ON CONFLICT (group_id) DO UPDATE SET max_add = $2`, [g.id, n]);
+  await pool.query(`INSERT INTO member_booster (group_id, is_active, max_add, created_at)
+    VALUES ($1, TRUE, $2, CURRENT_TIMESTAMP)
+    ON CONFLICT (group_id) DO UPDATE SET is_active = TRUE, max_add = $2`, [g.id, n]);
   let lifted = 0; let capped = false;
   if (n <= 0) {
     await pool.query('DELETE FROM member_booster_user_settings WHERE group_id = $1', [g.id]);
