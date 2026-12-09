@@ -2415,33 +2415,33 @@ bot.on('text', async (ctx) => {
           + 'To start sending messages in this group, please invite ' + remain + ' more new members to join our community.\n\n'
           + '📊 Your invitation progress: ' + current + '/' + target + '\n\n'
           + '🇪🇹 Help our community grow! Once you complete the invitation requirement, you can start chatting freely.';
-        // Send notification to the group with per-user-per-group cooldown (30s)
+        // Send notification to the group (always notify restricted users)
         let groupNotifyMsgId = null;
-        if (boosterNotifyAllowed(g.id, ctx.from.id)) {
+        try {
+          const sent = await ctx.reply(notification);
+          groupNotifyMsgId = sent.message_id;
+          // Auto-delete notification after 60 seconds
+          setTimeout(async () => {
+            try {
+              await ctx.telegram.deleteMessage(g.telegram_id, sent.message_id);
+            } catch (e) {
+              console.error('Member Booster: auto-delete notification failed:', e.message);
+            }
+          }, 60000);
+        } catch (e) {
           try {
-            const sent = await ctx.reply(notification);
+            const sent = await ctx.telegram.sendMessage(g.telegram_id, notification);
             groupNotifyMsgId = sent.message_id;
             // Auto-delete notification after 60 seconds
             setTimeout(async () => {
               try {
                 await ctx.telegram.deleteMessage(g.telegram_id, sent.message_id);
-              } catch (e) {
-                console.error('Member Booster: auto-delete notification failed:', e.message);
+              } catch (e2) {
+                console.error('Member Booster: auto-delete notification failed:', e2.message);
               }
             }, 60000);
-          } catch (e) {
-            try {
-              const sent = await ctx.telegram.sendMessage(g.telegram_id, notification);
-              groupNotifyMsgId = sent.message_id;
-              // Auto-delete notification after 60 seconds
-              setTimeout(async () => {
-                try {
-                  await ctx.telegram.deleteMessage(g.telegram_id, sent.message_id);
-                } catch (e2) {
-                  console.error('Member Booster: auto-delete notification failed:', e2.message);
-                }
-              }, 60000);
-            } catch (e2) {}
+          } catch (e2) {
+            console.error('Member Booster: could not send notification:', e2.message);
           }
         }
         // Record the group notification for cron-based auto-delete after 60 seconds
