@@ -530,17 +530,14 @@ Send the command followed by the member's @username.
 \`#free\` or \`#free @username\`
 \`##free\` or \`##free @username\`
 \`#reset\` or \`#reset @username\`
-\`##max\` or \`##max @username\`
 
 *Available Commands:*
 
 ▫️ \`#free\` - Exempt the member from all Member Booster restrictions.
 
-▫️ \`##free\` - Remove the member's exemption and restore the applicable force-add requirement.
+▫️ \`##free\` - Remove the member's exemption.
 
-▫️ \`#reset\` - Apply the group's current custom force-add setting to the member.
-
-▫️ \`##max\` - Restore the member's default group requirement.
+▫️ \`#reset\` - Restore the member's force-add requirement to the group's current setting.
 
 ▫️ *Other Commands*
 
@@ -686,7 +683,7 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
 
   if (!isStaff) { await replyAdminOnly(ctx); return true; }
 
-  // Group-level: #add N / #max N (single # only — ##max goes to user-target section)
+  // Group-level: #add N / #max N (single # only)
   if ((cmd === 'add' || cmd === 'max') && !isDouble) {
     if (num === null) {
       try { await ctx.reply(cmd === 'add' ? 'Usage: #add <number>\nExample: #add 5' : 'Usage: #max <number>\nExample: #max 5 or #max 0 to disable'); } catch (e) {}
@@ -695,12 +692,13 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
     return await setGroupRequirement(ctx, g, s, num);
   }
 
-  // User-target commands: #free, ##free, #reset, ##max
-  // ##max with no mention and no reply → show usage example
-  if (cmd === 'max' && isDouble && !mentionName && !(ctx.message.reply_to_message && ctx.message.reply_to_message.from)) {
-    try { await ctx.reply('Usage: ##max @username\nOr reply to a member\'s message with: ##max\n\nExample: ##max @Polytechs\n\nThis restores the member to the group\'s default requirement.'); } catch (e) {}
+  // ##max was removed — reject it before member-target resolution
+  if (cmd === 'max' && isDouble) {
+    try { await ctx.reply('Unknown Member Booster command. Try: #add, #max, #free, ##free, #reset, #top, #top24, #EthiBoost'); } catch (e) {}
     return true;
   }
+
+  // User-target commands: #free, ##free, #reset
   const res = await resolveTargetUser(ctx, mentionName);
   if (res.error) { try { await ctx.reply(res.error); } catch (e) {} return true; }
   const tu = res.user;
@@ -749,24 +747,7 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
     return true;
   }
 
-  if (cmd === 'max' && isDouble) {
-    // ##max @user / reply ##max → restore this member to the group default
-    await clearUserCustomMax(g.id, tu.id);
-    await ensureVerification(g.id, tu.id);
-    const req = await getForceAddRequirement(g.id, tu.id, s);
-    const count = await getAdditionCount(g.id, tu.id);
-    const complete = req <= 0 || count >= req;
-    await setAdditionsCompleted(g.id, tu.id, complete);
-    if (complete) await liftUserRestriction(g.id, tu.id);
-    else await restrictUserNow(g.id, tu.id);
-    await logActivity(g.id, ctx.from.id, 'booster_default', 'Restored group default requirement for user ' + tu.id);
-    try {
-      await ctx.reply('✅ ' + label + ' restored to the group default requirement (' + req + ').\nProgress: ' + count + '/' + req + '.');
-    } catch (e) {}
-    return true;
-  }
-
-  try { await ctx.reply('Unknown Member Booster command. Try: #add, #max, #free, ##free, #reset, ##max, #top, #top24, #EthiBoost'); } catch (e) {}
+  try { await ctx.reply('Unknown Member Booster command. Try: #add, #max, #free, ##free, #reset, #top, #top24, #EthiBoost'); } catch (e) {}
   return true;
 }
 

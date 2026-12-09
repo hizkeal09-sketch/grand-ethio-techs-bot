@@ -194,8 +194,9 @@ async function main() {
     check('shows real activation status', /Group EthiBoost Status/.test(t) && /✅ Active \(All\)/.test(t));
     check('has #start command', /#start EthiBoost/.test(t));
     check('has #add / #max', /#add 5/.test(t) && /#max 0/.test(t));
-    check('has user commands', /#free/.test(t) && /##free/.test(t) && /#reset/.test(t) && /##max/.test(t));
+    check('has user commands', /#free/.test(t) && /##free/.test(t) && /#reset/.test(t));
     check('no #zero in guide (renamed to #reset)', !/#zero/.test(t));
+    check('no ##max in guide (removed)', !/##max/.test(t));
     check('has #top and #top24', /#top\b/.test(t) && /#top24/.test(t));
     check('footer present', /Powered by Ethio Techs \| Free for Telegram Communities/.test(t));
     check('no unimplemented command text', !/Set a custom force-add requirement for the user/.test(t));
@@ -266,8 +267,8 @@ async function main() {
     await run('##free', { staff: true, replyTo });
   }
 
-  // ---- E. #reset / ##max ---------------------------------------------------
-  console.log('\nE. #reset / ##max per-user override');
+  // ---- E. #reset per-member override ---------------------------------------
+  console.log('\nE. #reset per-member override');
   {
     let r = await run('#reset', { staff: true, replyTo });
     let ov = await pool.query('SELECT custom_max FROM member_booster_user_settings WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, MEMBER.id]);
@@ -292,12 +293,17 @@ async function main() {
     r = await run('#zero', { staff: true, replyTo });
     check('#zero no longer recognized (renamed to #reset)', r.handled === false, r.handled);
 
+    // ##max was removed — rejected, and member data untouched
     r = await run('@booster_member ##max', { staff: true });
-    ov = await pool.query('SELECT 1 FROM member_booster_user_settings WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, MEMBER.id]);
-    check('##max clears the pin', ov.rows.length === 0);
-    const req = await _test.getForceAddRequirement(g1.id, MEMBER.id, null);
-    check('##max restores group default (7)', req === 7, req);
-    check('##max confirms with progress', /default requirement \(7\)/.test(r.ctx.last()) && /1\/7/.test(r.ctx.last()), r.ctx.last());
+    ov = await pool.query('SELECT custom_max FROM member_booster_user_settings WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, MEMBER.id]);
+    check('##max (mention) rejected as unknown', /Unknown Member Booster command/i.test(r.ctx.last()), r.ctx.last());
+    check('##max does not alter member data', ov.rows.length === 1 && ov.rows[0].custom_max === 7, ov.rows.length + '/' + (ov.rows[0] && ov.rows[0].custom_max));
+
+    r = await run('##max', { staff: true, replyTo });
+    check('##max (reply) rejected as unknown', /Unknown Member Booster command/i.test(r.ctx.last()), r.ctx.last());
+
+    // clear the pin so later sections see plain group-default behavior
+    await _test.clearUserCustomMax(g1.id, MEMBER.id);
   }
 
   // ---- G. Rankings (before F so counts are known) -------------------------
