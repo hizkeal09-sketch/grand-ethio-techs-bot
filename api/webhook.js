@@ -76,21 +76,6 @@ async function setTextControl(gid, mx, mn, mxw, mnw, mxemoji) {
   return r.rows[0];
 }
 
-async function addFilter(gid, type, val) {
-  const r = await pool.query('INSERT INTO filters (group_id, filter_type, filter_value, created_at) VALUES ($1,$2,$3,CURRENT_TIMESTAMP) RETURNING *', [gid, type, val]);
-  return r.rows[0];
-}
-
-async function removeFilter(gid, val) {
-  const r = await pool.query('DELETE FROM filters WHERE group_id = $1 AND filter_value = $2 RETURNING *', [gid, val]);
-  return r.rows[0] || null;
-}
-
-async function getFilters(gid) {
-  const r = await pool.query('SELECT * FROM filters WHERE group_id = $1 AND is_active = TRUE ORDER BY filter_type, filter_value', [gid]);
-  return r.rows;
-}
-
 async function getSmartAnswers(gid) {
   const r = await pool.query('SELECT * FROM smart_answers WHERE group_id = $1 ORDER BY trigger_text', [gid]);
   return r.rows;
@@ -1150,7 +1135,6 @@ bot.on('callback_query', async (ctx) => {
         inline_keyboard: [
           [{ text: '〽️ Member Booster', callback_data: 'menu_booster:' + g.telegram_id }],
           [{ text: '🔒 Locks', callback_data: 'menu_locks:' + g.telegram_id }],
-          [{ text: '✂️ Filters', callback_data: 'menu_filters:' + g.telegram_id }],
           [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
         ]
       }
@@ -1288,31 +1272,9 @@ bot.on('callback_query', async (ctx) => {
     return;
   }
 
-  if (data.startsWith('menu_filters:')) {
-    const telegramId = parseInt(data.split(':')[1], 10);
-    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
-    const g = r.rows[0];
-    const filters = await getFilters(g.id);
-    let text = '✂️ Filters\nGroup: ' + escapeMd(g.title) + '\n\n';
-    if (filters.length === 0) text += 'No filters configured.';
-    else {
-      filters.forEach((f, i) => { text += (i + 1) + '. ' + f.filter_value + '\n'; });
-    }
-    text += '\nUse /filter <group_id> add <word> to add.';
-    await ctx.editMessageText(text, {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
-        ]
-      }
-    });
-    return;
-  }
-
   // Removed Group Control Center features (Silence Mode, Administrators,
-  // Smart Answers, Repetitive Messages, Auto Pin) — old buttons get a friendly notice.
-  if (/^menu_(silence|admins|smartanswers|repetitive|autopin):/.test(data)) {
+  // Smart Answers, Repetitive Messages, Auto Pin, Filters) — old buttons get a friendly notice.
+  if (/^menu_(silence|admins|smartanswers|repetitive|autopin|filters):/.test(data)) {
     try {
       await ctx.editMessageText('ℹ️ This feature is no longer available in EthiBoost.', {
         reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
@@ -2214,18 +2176,6 @@ bot.on('text', async (ctx) => {
       if (tc.min_word_count > 0 && wc < tc.min_word_count) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_min_words', 'Deleted min words'); return; }
       const ec = (text.match(/\p{Emoji}/gu) || []).length;
       if (tc.max_emoji_count > 0 && ec > tc.max_emoji_count) { await ctx.deleteMessage(); await logActivity(g.id, ctx.from.id, 'lock_max_emoji', 'Deleted max emoji'); return; }
-    }
-
-    // Filter check
-    if (ctx.message.text) {
-      const filters = await getFilters(g.id);
-      for (const f of filters) {
-        if (ctx.message.text.toLowerCase().includes(f.filter_value.toLowerCase())) {
-          try { await ctx.deleteMessage(); } catch (e) {}
-          await logActivity(g.id, ctx.from.id, 'lock_filter', 'Deleted filtered word: ' + f.filter_value);
-          return;
-        }
-      }
     }
 
     // Smart answer check
