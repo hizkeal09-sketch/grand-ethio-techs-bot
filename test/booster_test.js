@@ -234,7 +234,7 @@ async function main() {
     r = await run('##free', { staff: true, replyTo });
     ex = await pool.query('SELECT 1 FROM exemptions WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, MEMBER.id]);
     check('reply ##free removes exemption', ex.rows.length === 0);
-    check('reply ##free confirms', /exemption removed/i.test(r.ctx.last()), r.ctx.last());
+    check('reply ##free confirms', /exemption has been removed/i.test(r.ctx.last()) && /Member Booster requirement is now active again/i.test(r.ctx.last()), r.ctx.last());
 
     // mention method (same logic)
     r = await run('@booster_member #free', { staff: true });
@@ -245,7 +245,18 @@ async function main() {
     r = await run('@booster_member ##free', { staff: true });
     ex = await pool.query('SELECT 1 FROM exemptions WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, MEMBER.id]);
     check('mention ##free removes exemption', ex.rows.length === 0);
-    check('mention ##free confirms', /exemption removed/i.test(r.ctx.last()), r.ctx.last());
+    check('mention ##free confirms', /exemption has been removed/i.test(r.ctx.last()), r.ctx.last());
+
+    // mention-last form: #cmd @username (the isDouble parsing path)
+    r = await run('#free @booster_member', { staff: true });
+    ex = await pool.query('SELECT 1 FROM exemptions WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, MEMBER.id]);
+    check('mention-last #free creates exemption', ex.rows.length === 1);
+    check('mention-last #free confirms exempt message', /is now exempt from all Member Booster restrictions/i.test(r.ctx.last()), r.ctx.last());
+
+    r = await run('##free @booster_member', { staff: true });
+    ex = await pool.query('SELECT 1 FROM exemptions WHERE group_id = $1 AND user_telegram_id = $2', [g1.id, MEMBER.id]);
+    check('mention-last ##free REMOVES exemption (not #free)', ex.rows.length === 0, ex.rows.length);
+    check('mention-last ##free confirms removed message', /exemption has been removed/i.test(r.ctx.last()) && !/is now exempt/i.test(r.ctx.last()), r.ctx.last());
 
     // group-specific: exemption in g1 must not leak into g2
     await run('#free', { staff: true, replyTo });

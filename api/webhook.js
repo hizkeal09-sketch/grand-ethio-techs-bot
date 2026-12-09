@@ -674,7 +674,7 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
   const mPlain = raw.match(/^(#{1,2})([A-Za-z0-9_]+)(?:\s+(\d{1,5}))?$/);
   if (!mMention && !mMentionAfter && !mPlain) return false;
 
-  const prefix = mMention ? mMention[2] : mMentionAfter ? mMentionAfter[2] : mPlain[1];
+  const prefix = mMention ? mMention[2] : mMentionAfter ? mMentionAfter[1] : mPlain[1];
   const cmd = (mMention ? mMention[3] : mMentionAfter ? mMentionAfter[2] : mPlain[2]).toLowerCase();
   const numRaw = mMention ? mMention[4] : mMentionAfter ? mMentionAfter[4] : mPlain[3];
   const mentionName = mMention ? mMention[1] : mMentionAfter ? mMentionAfter[3] : null;
@@ -727,8 +727,8 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
     else await liftUserRestriction(g.id, tu.id);
     await logActivity(g.id, ctx.from.id, 'booster_unfree', 'Removed exemption for user ' + tu.id);
     try {
-      await ctx.reply('✅ ' + label + "'s exemption removed. " +
-        (complete ? 'They already meet the requirement (' + count + '/' + req + ').' : 'Group restrictions apply again (' + count + '/' + req + ').'));
+      await ctx.reply('🔒 ' + label + "'s exemption has been removed. The Member Booster requirement is now active again." +
+        (complete ? ' (' + count + '/' + req + ' — they already meet the requirement).' : ' (' + count + '/' + req + ').'));
     } catch (e) {}
     return true;
   }
