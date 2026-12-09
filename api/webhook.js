@@ -695,6 +695,7 @@ async function handleMemberBoosterCommand(ctx, g, s, isStaff) {
   }
 
   // User-target commands: #free, ##free, #zero
+  const res = await resolveTargetUser(ctx, mentionName);
   if (res.error) { try { await ctx.reply(res.error); } catch (e) {} return true; }
   const tu = res.user;
   const label = displayUser(tu);
@@ -2385,11 +2386,13 @@ bot.on('text', async (ctx) => {
       }
     }
 
-    const complete = await isVerificationComplete(g.id, ctx.from.id);
+        const complete = await isVerificationComplete(g.id, ctx.from.id);
     if (!complete) {
       const mb = await getMemberBooster(g.id);
       const target = await getForceAddRequirement(g.id, ctx.from.id, s);
-      console.log('Member Booster debug:', 'gid=' + g.id, 'uid=' + ctx.from.id, 'mb.is_active=' + (mb ? mb.is_active : null), 'target=' + target, 'req>0=' + (target > 0));
+      const v = await getVerification(g.id, ctx.from.id);
+      const count = await getAdditionCount(g.id, ctx.from.id);
+      console.log('Member Booster debug:', 'gid=' + g.id, 'uid=' + ctx.from.id, 'mb.is_active=' + (mb ? mb.is_active : null), 'target=' + target, 'count=' + count, 'complete=' + complete, 'verified=' + (v ? v.restricted : null));
       // Only enforce Member Booster restriction when booster is active and requirement > 0
       if (mb && mb.is_active && target > 0) {
         let deleted = false;
