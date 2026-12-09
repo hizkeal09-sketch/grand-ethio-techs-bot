@@ -514,15 +514,33 @@ It provides an easy way for Telegram groups to grow their communities organicall
 
 \`#max 0\` - Disable the force-add requirement.
 
-▫️ *In Response to a User's Message or by Mentioning Their Username*
+▫️ *Commands for Managing Individual Members*
 
-\`#free\` - Exempt the user from all Member Booster restrictions.
+The following commands must be used *in reply to a member's message* or by *mentioning their Telegram username*.
 
-\`##free\` - Remove the user's exemption.
+*You can use either method:*
 
-\`#zero\` - Apply the existing custom force-add setting to the user.
+*Method 1 – Reply to a Member*
+Reply directly to the member's message and send the command.
 
-\`##max\` - Restore the user's default group requirement.
+*Method 2 – Mention a Username*
+Send the command followed by the member's @username.
+
+*Examples:*
+\`#free\` or \`#free @username\`
+\`##free\` or \`##free @username\`
+\`#zero\` or \`#zero @username\`
+\`##max\` or \`##max @username\`
+
+*Available Commands:*
+
+▫️ \`#free\` - Exempt the member from all Member Booster restrictions.
+
+▫️ \`##free\` - Remove the member's exemption and restore the applicable force-add requirement.
+
+▫️ \`#zero\` - Apply the group's current custom force-add setting to the member.
+
+▫️ \`##max\` - Restore the member's default group requirement.
 
 ▫️ *Other Commands*
 
