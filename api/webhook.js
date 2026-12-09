@@ -63,14 +63,6 @@ async function getSilentMode(gid) {
   return r.rows[0] || null;
 }
 
-async function setSilentMode(gid, active) {
-  const r = await pool.query(`INSERT INTO silent_mode (group_id, is_active, created_at)
-    VALUES ($1,$2,CURRENT_TIMESTAMP)
-    ON CONFLICT (group_id) DO UPDATE SET is_active = $2, created_at = CURRENT_TIMESTAMP RETURNING *`,
-    [gid, active]);
-  return r.rows[0];
-}
-
 async function getTextControl(gid) {
   const r = await pool.query('SELECT * FROM text_control WHERE group_id = $1', [gid]);
   return r.rows[0] || null;
@@ -99,36 +91,9 @@ async function getFilters(gid) {
   return r.rows;
 }
 
-async function addSmartAnswer(gid, trig, resp) {
-  const r = await pool.query('INSERT INTO smart_answers (group_id, trigger_text, response_text, created_at) VALUES ($1,$2,$3,CURRENT_TIMESTAMP) RETURNING *', [gid, trig, resp]);
-  return r.rows[0];
-}
-
-async function removeSmartAnswer(gid, trig) {
-  const r = await pool.query('DELETE FROM smart_answers WHERE group_id = $1 AND trigger_text = $2 RETURNING *', [gid, trig]);
-  return r.rows[0] || null;
-}
-
 async function getSmartAnswers(gid) {
   const r = await pool.query('SELECT * FROM smart_answers WHERE group_id = $1 ORDER BY trigger_text', [gid]);
   return r.rows;
-}
-
-async function getAutoPin(gid) {
-  const r = await pool.query('SELECT * FROM auto_pin WHERE group_id = $1', [gid]);
-  return r.rows[0] || null;
-}
-
-async function setAutoPin(gid, mid) {
-  const r = await pool.query(`INSERT INTO auto_pin (group_id, message_id, created_at)
-    VALUES ($1,$2,CURRENT_TIMESTAMP)
-    ON CONFLICT (group_id) DO UPDATE SET message_id = $2, created_at = CURRENT_TIMESTAMP RETURNING *`,
-    [gid, mid]);
-  return r.rows[0];
-}
-
-async function deleteAutoPin(gid) {
-  await pool.query('DELETE FROM auto_pin WHERE group_id = $1', [gid]);
 }
 
 async function getDefinitions(gid) {
@@ -191,29 +156,9 @@ async function getRepetitiveSettings(gid) {
   return r.rows[0] || null;
 }
 
-async function setRepetitiveSettings(gid, enabled, mode, messageLimit, timeWindow) {
-  const r = await pool.query(`INSERT INTO group_repetitive_settings (group_id, enabled, mode, message_limit, time_window_seconds, created_at)
-    VALUES ($1,$2,$3,$4,$5,CURRENT_TIMESTAMP)
-    ON CONFLICT (group_id) DO UPDATE SET enabled = $2, mode = $3, message_limit = $4, time_window_seconds = $5, created_at = CURRENT_TIMESTAMP RETURNING *`,
-    [gid, enabled, mode, messageLimit, timeWindow]);
-  return r.rows[0];
-}
-
 async function logActivity(gid, uid, action, details) {
   await pool.query(`INSERT INTO activity_logs (group_id, user_telegram_id, action, details, created_at)
     VALUES ($1,$2,$3,$4,CURRENT_TIMESTAMP)`, [gid, uid || null, action, details || null]);
-}
-
-async function getAdminsList(gid) {
-  const r = await pool.query('SELECT * FROM admins WHERE group_id = $1 ORDER BY created_at DESC', [gid]);
-  return r.rows;
-}
-
-async function addAdmin(gid, uid, role, addedBy) {
-  await pool.query(`INSERT INTO admins (group_id, user_telegram_id, role, added_by, created_at)
-    VALUES ($1,$2,$3,$4,CURRENT_TIMESTAMP)
-    ON CONFLICT (group_id, user_telegram_id) DO UPDATE SET role = EXCLUDED.role`,
-    [gid, uid, role || 'admin', addedBy || null]);
 }
 
 async function getAdditionCount(gid, uid) {
@@ -1206,11 +1151,6 @@ bot.on('callback_query', async (ctx) => {
           [{ text: '〽️ Member Booster', callback_data: 'menu_booster:' + g.telegram_id }],
           [{ text: '🔒 Locks', callback_data: 'menu_locks:' + g.telegram_id }],
           [{ text: '✂️ Filters', callback_data: 'menu_filters:' + g.telegram_id }],
-          [{ text: '⚡ Silence Mode', callback_data: 'menu_silence:' + g.telegram_id }],
-          [{ text: '📋 Administrators', callback_data: 'menu_admins:' + g.telegram_id }],
-          [{ text: '🌂 Smart Answers', callback_data: 'menu_smartanswers:' + g.telegram_id }],
-          [{ text: '🔄 Repetitive Messages', callback_data: 'menu_repetitive:' + g.telegram_id }],
-          [{ text: '📌 Auto Pin', callback_data: 'menu_autopin:' + g.telegram_id }],
           [{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]
         ]
       }
@@ -1370,105 +1310,14 @@ bot.on('callback_query', async (ctx) => {
     return;
   }
 
-  if (data.startsWith('menu_silence:')) {
-    const telegramId = parseInt(data.split(':')[1], 10);
-    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
-    const g = r.rows[0];
-    const silent = await getSilentMode(g.id);
-    let text = '⚡ Silence mode Settings\nGroup: ' + escapeMd(g.title) + '\n\n';
-    text += 'Status: ' + (silent && silent.is_active ? '🔇 Active' : '🔊 Inactive') + '\n\n';
-    text += 'Use /silent <group_id> to toggle.';
-    await ctx.editMessageText(text, {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
-        ]
-      }
-    });
-    return;
-  }
-
-  if (data.startsWith('menu_admins:')) {
-    const telegramId = parseInt(data.split(':')[1], 10);
-    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
-    const g = r.rows[0];
-    const admins = await getAdminsList(g.id);
-    let text = '📋 List of administrators\nGroup: ' + escapeMd(g.title) + '\n\n';
-    if (admins.length === 0) text += 'No administrators configured.';
-    else {
-      admins.forEach((a, i) => { text += (i + 1) + '. User ' + a.user_telegram_id + ' (' + a.role + ')\n'; });
-    }
-    await ctx.editMessageText(text, {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
-        ]
-      }
-    });
-    return;
-  }
-
-  if (data.startsWith('menu_smartanswers:')) {
-    const telegramId = parseInt(data.split(':')[1], 10);
-    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
-    const g = r.rows[0];
-    const answers = await getSmartAnswers(g.id);
-    let text = '🌂 Smart answers\nGroup: ' + escapeMd(g.title) + '\n\n';
-    if (answers.length === 0) text += 'No smart answers configured.';
-    else {
-      answers.forEach((a, i) => { text += (i + 1) + '. "' + a.trigger_text + '" → "' + a.response_text + '"\n'; });
-    }
-    await ctx.editMessageText(text, {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
-        ]
-      }
-    });
-    return;
-  }
-
-  if (data.startsWith('menu_repetitive:')) {
-    const telegramId = parseInt(data.split(':')[1], 10);
-    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
-    const g = r.rows[0];
-    const rep = await getRepetitiveSettings(g.id);
-    let text = '🔄 Repetitive messages\nGroup: ' + escapeMd(g.title) + '\n\n';
-    text += 'Status: ' + (rep && rep.enabled ? '✅ Enabled' : '✖️ Disabled') + '\n';
-    text += 'Mode: ' + (rep ? rep.mode : 'copy') + '\n';
-    text += 'Limit: ' + (rep ? rep.message_limit : 5) + '\n';
-    text += 'Window: ' + (rep ? rep.time_window_seconds : 60) + 's\n\n';
-    text += 'Use /repetitive <group_id> enable <mode> <limit> <window>.';
-    await ctx.editMessageText(text, {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
-        ]
-      }
-    });
-    return;
-  }
-
-  if (data.startsWith('menu_autopin:')) {
-    const telegramId = parseInt(data.split(':')[1], 10);
-    const r = await pool.query('SELECT id, telegram_id, title FROM groups WHERE telegram_id = $1', [telegramId]);
-    if (r.rows.length === 0) { await ctx.editMessageText('❌ Group not found.'); return; }
-    const g = r.rows[0];
-    const pin = await getAutoPin(g.id);
-    let text = '📌 Auto pin\nGroup: ' + escapeMd(g.title) + '\n\n';
-    text += 'Status: ' + (pin ? '✅ Enabled' : '✖️ Disabled') + '\n';
-    if (pin) text += 'Pinned message ID: ' + pin.message_id + '\n';
-    await ctx.editMessageText(text, {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '⬅️ Back to Group', callback_data: 'selectgroup:' + g.telegram_id }]
-        ]
-      }
-    });
+  // Removed Group Control Center features (Silence Mode, Administrators,
+  // Smart Answers, Repetitive Messages, Auto Pin) — old buttons get a friendly notice.
+  if (/^menu_(silence|admins|smartanswers|repetitive|autopin):/.test(data)) {
+    try {
+      await ctx.editMessageText('ℹ️ This feature is no longer available in EthiBoost.', {
+        reply_markup: { inline_keyboard: [[{ text: '⬅️ Back to Main Menu', callback_data: 'menu_main' }]] }
+      });
+    } catch (e) {}
     return;
   }
 
